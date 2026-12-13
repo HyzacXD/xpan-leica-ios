@@ -1,0 +1,1736 @@
+[
+  {
+    "cat": "Leica",
+    "name": "Original",
+    "key": "original",
+    "preset": "original"
+  },
+  {
+    "cat": "LUNA.4I AI",
+    "name": "LUNA Cinema",
+    "key": "luna_cinema",
+    "aiMode": 1,
+    "vignette": 0.24
+  },
+  {
+    "cat": "LUNA.4I AI",
+    "name": "LUNA Vibrant",
+    "key": "luna_vibrant",
+    "aiMode": 2
+  },
+  {
+    "cat": "LUNA.4I AI",
+    "name": "LUNA Real Color",
+    "key": "luna_real",
+    "aiMode": 3
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Natural",
+    "key": "xpan_natural",
+    "xpan": {
+      "c": 1.08,
+      "l": 0.014,
+      "s": 0.92,
+      "r": 1.01,
+      "g": 1.0,
+      "b": 0.985
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Portrait Soft",
+    "key": "xpan_portrait",
+    "xpan": {
+      "c": 0.98,
+      "l": 0.04,
+      "s": 0.84,
+      "r": 1.07,
+      "g": 1.0,
+      "b": 0.95,
+      "hr": 9,
+      "hg": 3,
+      "hb": 1,
+      "sr": 3,
+      "sg": 0,
+      "sb": -1
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Landscape",
+    "key": "xpan_landscape",
+    "xpan": {
+      "c": 1.18,
+      "l": 0.006,
+      "s": 1.34,
+      "r": 0.985,
+      "g": 1.04,
+      "b": 1.06
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "XPan Chrome",
+    "key": "xpan_chrome",
+    "xpan": {
+      "c": 1.26,
+      "l": 0.035,
+      "s": 0.62,
+      "r": 0.98,
+      "g": 1.0,
+      "b": 1.05,
+      "sr": -5,
+      "sg": 3,
+      "sb": 11,
+      "hr": 6,
+      "hg": 4,
+      "hb": -4
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Golden Hour",
+    "key": "xpan_golden",
+    "xpan": {
+      "c": 1.06,
+      "l": 0.012,
+      "s": 1.12,
+      "r": 1.11,
+      "g": 1.02,
+      "b": 0.8,
+      "hr": 14,
+      "hg": 6,
+      "hb": -12,
+      "sr": 8,
+      "sg": 1,
+      "sb": -8
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "XPan Mono",
+    "key": "xpan_mono",
+    "xpan": {
+      "c": 1.26,
+      "l": 0.02,
+      "m": true
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Fuji Film",
+    "key": "xpan_fuji",
+    "xpan": {
+      "c": 1.05,
+      "l": 0.056,
+      "s": 1.06,
+      "r": 0.95,
+      "g": 1.07,
+      "b": 1.02,
+      "sh": 0.08,
+      "sr": -4,
+      "sg": 8,
+      "sb": 7,
+      "hr": 5,
+      "hg": 4,
+      "hb": -5
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Vivo Zeiss",
+    "key": "xpan_zeiss",
+    "xpan": {
+      "c": 1.03,
+      "l": 0.04,
+      "s": 1.1,
+      "r": 0.94,
+      "g": 1.01,
+      "b": 1.11,
+      "sh": 0.15,
+      "sr": -3,
+      "sg": 1,
+      "sb": 6,
+      "hr": -3,
+      "hg": 1,
+      "hb": 9
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Portra 400",
+    "key": "xpan_portra400",
+    "grain": 0.28,
+    "halo": 0.22,
+    "xpan": {
+      "c": 0.98,
+      "l": 0.03,
+      "s": 0.9,
+      "r": 1.04,
+      "g": 1.01,
+      "b": 0.96,
+      "sr": 0,
+      "sg": 3,
+      "sb": 2,
+      "hr": 8,
+      "hg": 4,
+      "hb": -3
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Ektar 100",
+    "key": "xpan_ektar100",
+    "grain": 0.12,
+    "halo": 0.12,
+    "xpan": {
+      "c": 1.2,
+      "l": 0.004,
+      "s": 1.38,
+      "r": 1.05,
+      "g": 1.0,
+      "b": 0.97,
+      "sr": 2,
+      "sg": 0,
+      "sb": 3,
+      "hr": 4,
+      "hg": 2,
+      "hb": -4
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Velvia 50",
+    "key": "xpan_velvia50",
+    "grain": 0.1,
+    "halo": 0.08,
+    "xpan": {
+      "c": 1.3,
+      "l": 0.0,
+      "s": 1.55,
+      "r": 1.02,
+      "g": 1.04,
+      "b": 1.04,
+      "sr": -3,
+      "sg": 2,
+      "sb": 6,
+      "hr": 3,
+      "hg": 2,
+      "hb": -3
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "Tri-X 400",
+    "key": "xpan_trix400",
+    "grain": 0.62,
+    "halo": 0.1,
+    "haloR": 1.0,
+    "haloG": 0.85,
+    "haloB": 0.7,
+    "xpan": {
+      "c": 1.34,
+      "l": 0.012,
+      "m": true
+    }
+  },
+  {
+    "cat": "XPan & Film",
+    "name": "CineStill 800T",
+    "key": "xpan_cinestill800t",
+    "grain": 0.38,
+    "halo": 0.85,
+    "haloR": 1.0,
+    "haloG": 0.18,
+    "haloB": 0.08,
+    "xpan": {
+      "c": 1.06,
+      "l": 0.026,
+      "s": 1.0,
+      "r": 0.96,
+      "g": 1.0,
+      "b": 1.08,
+      "t": -0.25,
+      "sr": -4,
+      "sg": 4,
+      "sb": 10,
+      "hr": 3,
+      "hg": 0,
+      "hb": 2
+    }
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Authentic",
+    "key": "leica_authentic",
+    "preset": "leica_authentic",
+    "vignette": 0.36
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Vibrant",
+    "key": "leica_vibrant",
+    "preset": "leica_vibrant",
+    "vignette": 0.1
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Classic",
+    "key": "l_cls",
+    "lut": "luts/l_cls.png",
+    "vignette": 0.18
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Contemporary",
+    "key": "l_cnt",
+    "lut": "luts/l_cnt.png"
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Chrome",
+    "key": "l_chr",
+    "lut": "luts/l_chr.png",
+    "vignette": 0.15
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Eternal",
+    "key": "l_etn",
+    "lut": "luts/l_etn.png"
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Brass",
+    "key": "l_brs",
+    "lut": "luts/l_brs.png",
+    "vignette": 0.18
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Teal",
+    "key": "l_tel",
+    "lut": "luts/l_tel.png"
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica B&W",
+    "key": "l_ia",
+    "lut": "luts/l_ia.png",
+    "vignette": 0.18
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica BW NAT",
+    "key": "bw_nat",
+    "lut": "luts/bw_nat.png",
+    "vignette": 0.14
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica BW HC",
+    "key": "bw_hc",
+    "lut": "luts/bw_hc.png",
+    "vignette": 0.25
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Sepia",
+    "key": "leica_sepia",
+    "preset": "leica_sepia",
+    "vignette": 0.22
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Blue",
+    "key": "leica_blue",
+    "preset": "leica_blue",
+    "vignette": 0.22
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica M9 CCD",
+    "key": "leica_m9",
+    "preset": "leica_m9",
+    "vignette": 0.14
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica CV Day",
+    "key": "cv_bixi_common",
+    "lut": "luts/cv_bixi_common.png"
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica CV Night",
+    "key": "cv_bixi_night",
+    "lut": "luts/cv_bixi_night.png"
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica 90mm Soft",
+    "key": "leica_90_soft",
+    "preset": "leica_90_soft",
+    "vignette": 0.22,
+    "softGlow": 0.55
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Ricoh GR III",
+    "key": "cl_ricoh_gr3",
+    "lut": "luts/cl_ricoh_gr3.png",
+    "grain": 0.14
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Sigma BF",
+    "key": "cl_sigma_bf",
+    "lut": "luts/cl_sigma_bf.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Fuji CC II",
+    "key": "cl_fuji_cc2",
+    "lut": "luts/cl_fuji_cc2.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Pearl",
+    "key": "cl_pearl",
+    "lut": "luts/cl_pearl.png",
+    "softGlow": 0.15
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "DJI Pocket",
+    "key": "cl_pocket",
+    "lut": "luts/cl_pocket.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Fuji NN",
+    "key": "cl_fuji_nn",
+    "lut": "luts/cl_fuji_nn.png",
+    "grain": 0.12
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Fuji NC",
+    "key": "cl_fuji_nc",
+    "lut": "luts/cl_fuji_nc.png",
+    "grain": 0.16
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Ricoh Positive",
+    "key": "cl_ricoh_pos",
+    "lut": "luts/cl_ricoh_pos.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Ricoh Negative",
+    "key": "cl_ricoh_neg",
+    "lut": "luts/cl_ricoh_neg.png",
+    "grain": 0.12
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "All-Round 400",
+    "key": "cl_allround_400",
+    "lut": "luts/cl_allround_400.png",
+    "grain": 0.16
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Hasselblad Blue",
+    "key": "cl_hassel_blue",
+    "lut": "luts/cl_hassel_blue.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Kodak 5207",
+    "key": "cl_kodak_5207",
+    "lut": "luts/cl_kodak_5207.png",
+    "grain": 0.14
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Fuji CC",
+    "key": "cl_fuji_cc",
+    "lut": "luts/cl_fuji_cc.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "800T Cool",
+    "key": "cl_800t_cool",
+    "lut": "luts/cl_800t_cool.png",
+    "grain": 0.18
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Fuji C200",
+    "key": "cl_fuji_c200",
+    "lut": "luts/cl_fuji_c200.png",
+    "grain": 0.16
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Canon G7X II",
+    "key": "cl_canon_g7x2",
+    "lut": "luts/cl_canon_g7x2.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Kodak 5219",
+    "key": "cl_kodak_5219",
+    "lut": "luts/cl_kodak_5219.png",
+    "grain": 0.15
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Classic U",
+    "key": "cl_classic_u",
+    "lut": "luts/cl_classic_u.png",
+    "grain": 0.16
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Canon G12",
+    "key": "cl_canon_g12",
+    "lut": "luts/cl_canon_g12.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Kodak Slide 64",
+    "key": "cl_kodak_64",
+    "lut": "luts/cl_kodak_64.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Kodak Portra 160",
+    "key": "cl_portra_160",
+    "lut": "luts/cl_portra_160.png",
+    "grain": 0.1
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Hasselblad Blue II",
+    "key": "cl_hassel_blue2",
+    "lut": "luts/cl_hassel_blue2.png"
+  },
+  {
+    "cat": "Camera Looks",
+    "name": "Lumix S9 Warm",
+    "key": "cl_lumix_s9",
+    "lut": "luts/cl_lumix_s9.png"
+  },
+  {
+    "cat": "Film",
+    "name": "Positive (CC)",
+    "key": "film_cc",
+    "lut": "luts/film_cc.png",
+    "vignette": 0.2,
+    "grain": 0.14
+  },
+  {
+    "cat": "Film",
+    "name": "Negative (NC)",
+    "key": "film_nc",
+    "lut": "luts/film_nc.png",
+    "vignette": 0.2,
+    "grain": 0.18
+  },
+  {
+    "cat": "Film",
+    "name": "FE 250",
+    "key": "norm_fe250",
+    "lut": "luts/norm_fe250.png",
+    "vignette": 0.18,
+    "grain": 0.14
+  },
+  {
+    "cat": "Film",
+    "name": "FR 500",
+    "key": "norm_fr500",
+    "lut": "luts/norm_fr500.png",
+    "vignette": 0.18,
+    "grain": 0.18
+  },
+  {
+    "cat": "Film",
+    "name": "C-50D",
+    "key": "norm_c50d",
+    "lut": "luts/norm_c50d.png",
+    "grain": 0.12
+  },
+  {
+    "cat": "Film",
+    "name": "C-64",
+    "key": "norm_c64",
+    "lut": "luts/norm_c64.png",
+    "grain": 0.14
+  },
+  {
+    "cat": "Film",
+    "name": "G-200",
+    "key": "norm_g200",
+    "lut": "luts/norm_g200.png",
+    "grain": 0.18
+  },
+  {
+    "cat": "Film",
+    "name": "H-400 B&W",
+    "key": "norm_h400",
+    "lut": "luts/norm_h400.png",
+    "vignette": 0.18,
+    "grain": 0.28
+  },
+  {
+    "cat": "Film",
+    "name": "P-100F",
+    "key": "norm_p100f",
+    "lut": "luts/norm_p100f.png",
+    "grain": 0.1
+  },
+  {
+    "cat": "Film",
+    "name": "P-160NC",
+    "key": "norm_p160nc",
+    "lut": "luts/norm_p160nc.png",
+    "grain": 0.14
+  },
+  {
+    "cat": "Film",
+    "name": "P-400H",
+    "key": "norm_p400h",
+    "lut": "luts/norm_p400h.png",
+    "softGlow": 0.14
+  },
+  {
+    "cat": "Film",
+    "name": "V-5207",
+    "key": "norm_v5207",
+    "lut": "luts/norm_v5207.png",
+    "grain": 0.15
+  },
+  {
+    "cat": "Film",
+    "name": "BF-70",
+    "key": "norm_bf70",
+    "lut": "luts/norm_bf70.png",
+    "grain": 0.14
+  },
+  {
+    "cat": "Film",
+    "name": "F-50",
+    "key": "norm_f50",
+    "lut": "luts/norm_f50.png",
+    "grain": 0.1
+  },
+  {
+    "cat": "Film",
+    "name": "R-600",
+    "key": "norm_r600",
+    "lut": "luts/norm_r600.png",
+    "grain": 0.16
+  },
+  {
+    "cat": "Film",
+    "name": "600-F",
+    "key": "norm_600f",
+    "lut": "luts/norm_600f.png",
+    "grain": 0.16
+  },
+  {
+    "cat": "Film",
+    "name": "Analog Film",
+    "key": "norm_film",
+    "lut": "luts/norm_film.png",
+    "grain": 0.16
+  },
+  {
+    "cat": "Film",
+    "name": "Negative Film",
+    "key": "norm_neg_film",
+    "lut": "luts/norm_neg_film.png",
+    "grain": 0.18
+  },
+  {
+    "cat": "Film",
+    "name": "Filene",
+    "key": "norm_filene",
+    "lut": "luts/norm_filene.png",
+    "grain": 0.15
+  },
+  {
+    "cat": "Film",
+    "name": "Classical",
+    "key": "norm_classical",
+    "lut": "luts/norm_classical.png",
+    "vignette": 0.16
+  },
+  {
+    "cat": "Film",
+    "name": "BBP",
+    "key": "norm_bbp",
+    "lut": "luts/norm_bbp.png",
+    "vignette": 0.16
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Flower Dream",
+    "key": "eff_fbld",
+    "lut": "luts/eff_fbld.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Crimson Glow",
+    "key": "eff_rh",
+    "lut": "luts/eff_rh.png",
+    "vignette": 0.15
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Teal Cyan",
+    "key": "eff_tc",
+    "lut": "luts/eff_tc.png",
+    "vignette": 0.14
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Deep Blue",
+    "key": "eff_db",
+    "lut": "luts/eff_db.png",
+    "vignette": 0.16
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Light Green",
+    "key": "eff_ltg",
+    "lut": "luts/eff_ltg.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Red Light",
+    "key": "eff_rl",
+    "lut": "luts/eff_rl.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Black Gold",
+    "key": "norm_blackgold",
+    "lut": "luts/norm_blackgold.png",
+    "vignette": 0.22
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Black Ice",
+    "key": "norm_blackice",
+    "lut": "luts/norm_blackice.png",
+    "vignette": 0.18
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Cyberpunk",
+    "key": "norm_sibopenk",
+    "lut": "luts/norm_sibopenk.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Green Night",
+    "key": "norm_green_night",
+    "lut": "luts/norm_green_night.png",
+    "vignette": 0.18
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Green Orange",
+    "key": "norm_green_orange",
+    "lut": "luts/norm_green_orange.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Video Black Gold",
+    "key": "vid_blackgold",
+    "lut": "luts/vid_blackgold.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Video Central",
+    "key": "vid_central",
+    "lut": "luts/vid_central.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Video Fantasy",
+    "key": "vid_fantasy",
+    "lut": "luts/vid_fantasy.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Video Lost",
+    "key": "vid_lost",
+    "lut": "luts/vid_lost.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Video Meet",
+    "key": "vid_meet",
+    "lut": "luts/vid_meet.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Video Nordic",
+    "key": "vid_nordic",
+    "lut": "luts/vid_nordic.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Video Rome",
+    "key": "vid_rome",
+    "lut": "luts/vid_rome.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Video Summer",
+    "key": "vid_summer",
+    "lut": "luts/vid_summer.png"
+  },
+  {
+    "cat": "Cinematic",
+    "name": "Video Wind Sing",
+    "key": "vid_wind",
+    "lut": "luts/vid_wind.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Nature",
+    "key": "norm_nature",
+    "lut": "luts/norm_nature.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Neutral",
+    "key": "norm_neutral",
+    "lut": "luts/norm_neutral.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Original Tone",
+    "key": "norm_original",
+    "lut": "luts/norm_original.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Distinct",
+    "key": "norm_distinct",
+    "lut": "luts/norm_distinct.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Clearness",
+    "key": "norm_clearness",
+    "lut": "luts/norm_clearness.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Freshness",
+    "key": "norm_freshness",
+    "lut": "luts/norm_freshness.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Bright Shining",
+    "key": "norm_brightshining",
+    "lut": "luts/norm_brightshining.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Cold White",
+    "key": "norm_cold_white",
+    "lut": "luts/norm_cold_white.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Whitening",
+    "key": "norm_whitening",
+    "lut": "luts/norm_whitening.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Light",
+    "key": "norm_light",
+    "lut": "luts/norm_light.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Soft",
+    "key": "norm_soft",
+    "lut": "luts/norm_soft.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Warm",
+    "key": "norm_warm",
+    "lut": "luts/norm_warm.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Warm Blue",
+    "key": "norm_warm_blue",
+    "lut": "luts/norm_warm_blue.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Fade",
+    "key": "norm_fade",
+    "lut": "luts/norm_fade.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Quiet",
+    "key": "norm_quiet",
+    "lut": "luts/norm_quiet.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Mint",
+    "key": "norm_mint",
+    "lut": "luts/norm_mint.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Oxygen",
+    "key": "norm_oxygen",
+    "lut": "luts/norm_oxygen.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Summer",
+    "key": "norm_summer",
+    "lut": "luts/norm_summer.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Holiday",
+    "key": "norm_holiday",
+    "lut": "luts/norm_holiday.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Japanese",
+    "key": "norm_japanese",
+    "lut": "luts/norm_japanese.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Latte",
+    "key": "norm_latte",
+    "lut": "luts/norm_latte.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Cookie",
+    "key": "norm_cookie",
+    "lut": "luts/norm_cookie.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Berry",
+    "key": "norm_berry",
+    "lut": "luts/norm_berry.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Orange Honey",
+    "key": "norm_orange_honey",
+    "lut": "luts/norm_orange_honey.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Pink",
+    "key": "norm_pink",
+    "lut": "luts/norm_pink.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Pink Orange",
+    "key": "norm_pink_orange",
+    "lut": "luts/norm_pink_orange.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Forest Green",
+    "key": "norm_forest_green",
+    "lut": "luts/norm_forest_green.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Literature Art",
+    "key": "norm_lit_art",
+    "lut": "luts/norm_lit_art.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Lively",
+    "key": "norm_lively",
+    "lut": "luts/norm_lively.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Mysterious",
+    "key": "norm_mysterious",
+    "lut": "luts/norm_mysterious.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Romance",
+    "key": "norm_romance",
+    "lut": "luts/norm_romance.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "First Love",
+    "key": "norm_first",
+    "lut": "luts/norm_first.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Lilt",
+    "key": "norm_lilt",
+    "lut": "luts/norm_lilt.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "White & Black",
+    "key": "norm_wb",
+    "lut": "luts/norm_wb.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Dolby",
+    "key": "norm_dolby",
+    "lut": "luts/norm_dolby.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Dolby Bright",
+    "key": "norm_dolby_b",
+    "lut": "luts/norm_dolby_b.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "HDR to SDR",
+    "key": "norm_hdr2sdr",
+    "lut": "luts/norm_hdr2sdr.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Agave",
+    "key": "ai_agave",
+    "lut": "luts/ai_agave.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Fresh Blue",
+    "key": "ai_fresh_blue",
+    "lut": "luts/ai_fresh_blue.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Soda",
+    "key": "ai_soda",
+    "lut": "luts/ai_soda.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "South France",
+    "key": "ai_south_france",
+    "lut": "luts/ai_south_france.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Spring Field",
+    "key": "ai_spring",
+    "lut": "luts/ai_spring.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Sunny Field",
+    "key": "ai_sunny",
+    "lut": "luts/ai_sunny.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Sunset",
+    "key": "ai_sunset",
+    "lut": "luts/ai_sunset.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Sunset Gold",
+    "key": "ai_sunset_gold",
+    "lut": "luts/ai_sunset_gold.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Teal & Orange",
+    "key": "ai_to",
+    "lut": "luts/ai_to.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "CG Distinct",
+    "key": "cg_distinct",
+    "lut": "luts/cg_distinct.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "CG Pink",
+    "key": "cg_pink",
+    "lut": "luts/cg_pink.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "CG Spring",
+    "key": "cg_spring",
+    "lut": "luts/cg_spring.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "Dusk",
+    "key": "beauty_dusk",
+    "lut": "luts/beauty_dusk.png"
+  },
+  {
+    "cat": "Standard",
+    "name": "HDR Flower",
+    "key": "hdr_flower",
+    "lut": "luts/hdr_flower.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Street Contrast",
+    "key": "pstyle_hc",
+    "lut": "luts/pstyle_hc.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Street Texture",
+    "key": "pstyle_ht",
+    "lut": "luts/pstyle_ht.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Street B&W",
+    "key": "pstyle_bw",
+    "lut": "luts/pstyle_bw.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Clear",
+    "key": "pstar_clear",
+    "lut": "luts/pstar_clear.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Warm",
+    "key": "pstar_warm",
+    "lut": "luts/pstar_warm.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Cool",
+    "key": "pstar_cool",
+    "lut": "luts/pstar_cool.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Soft",
+    "key": "pstar_soft",
+    "lut": "luts/pstar_soft.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Film",
+    "key": "pstar_film",
+    "lut": "luts/pstar_film.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Movie",
+    "key": "pstar_movie",
+    "lut": "luts/pstar_movie.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Dream",
+    "key": "pstar_dream",
+    "lut": "luts/pstar_dream.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Grace",
+    "key": "pstar_grace",
+    "lut": "luts/pstar_grace.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Light",
+    "key": "pstar_light",
+    "lut": "luts/pstar_light.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Lighting",
+    "key": "pstar_lighting",
+    "lut": "luts/pstar_lighting.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Brown",
+    "key": "pstar_brown",
+    "lut": "luts/pstar_brown.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Pink",
+    "key": "pstar_pink",
+    "lut": "luts/pstar_pink.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Comic",
+    "key": "pstar_comic",
+    "lut": "luts/pstar_comic.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Princess",
+    "key": "pstar_princess",
+    "lut": "luts/pstar_princess.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Star Queen",
+    "key": "pstar_queen",
+    "lut": "luts/pstar_queen.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Makeup Soft",
+    "key": "mk_soft",
+    "lut": "luts/mk_soft.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Makeup Sweet",
+    "key": "mk_sweet",
+    "lut": "luts/mk_sweet.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Makeup Cool",
+    "key": "mk_cool",
+    "lut": "luts/mk_cool.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Makeup Hardline",
+    "key": "mk_hardline",
+    "lut": "luts/mk_hardline.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Bright Red",
+    "key": "lt2_red",
+    "lut": "luts/lt2_red.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Dazzling",
+    "key": "lt2_dazzling",
+    "lut": "luts/lt2_dazzling.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Dreamland",
+    "key": "lt2_dreamland",
+    "lut": "luts/lt2_dreamland.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Gorgeous",
+    "key": "lt2_gorgeous",
+    "lut": "luts/lt2_gorgeous.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Lanshan",
+    "key": "lt2_lanshan",
+    "lut": "luts/lt2_lanshan.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Nostalgia",
+    "key": "lt2_nostalgia",
+    "lut": "luts/lt2_nostalgia.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Rainbow",
+    "key": "lt2_rainbow",
+    "lut": "luts/lt2_rainbow.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Log to Rec.709",
+    "key": "log_709",
+    "lut": "luts/log_709.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Log Film 1",
+    "key": "log_film1",
+    "lut": "luts/log_film1.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Log Film 2",
+    "key": "log_film2",
+    "lut": "luts/log_film2.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Log Film 3",
+    "key": "log_film3",
+    "lut": "luts/log_film3.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Leica Tone +",
+    "key": "n_tone_p",
+    "lut": "luts/n_tone_p.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Leica Tone -",
+    "key": "n_tone_m",
+    "lut": "luts/n_tone_m.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Leica Vibrance +",
+    "key": "n_vib_p",
+    "lut": "luts/n_vib_p.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Leica Vibrance -",
+    "key": "n_vib_m",
+    "lut": "luts/n_vib_m.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Leica Temp +",
+    "key": "n_temp_p",
+    "lut": "luts/n_temp_p.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Leica Temp -",
+    "key": "n_temp_m",
+    "lut": "luts/n_temp_m.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Leica Tune +",
+    "key": "n_tune_p",
+    "lut": "luts/n_tune_p.png"
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "Leica Tune -",
+    "key": "n_tune_m",
+    "lut": "luts/n_tune_m.png"
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Color V3 Classic",
+    "key": "lv3_1",
+    "lut": "luts/lv3_1.png",
+    "vignette": 0.14
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Color V3 Deep",
+    "key": "lv3_2",
+    "lut": "luts/lv3_2.png",
+    "vignette": 0.14
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Color V3 Olive",
+    "key": "lv3_3",
+    "lut": "luts/lv3_3.png",
+    "vignette": 0.14
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Color V3 Warm",
+    "key": "lv3_4",
+    "lut": "luts/lv3_4.png",
+    "vignette": 0.14
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Color V3 Silver",
+    "key": "lv3_5",
+    "lut": "luts/lv3_5.png",
+    "vignette": 0.14
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica M9 CCD Classic",
+    "key": "m9_ccd_classic",
+    "lut": "luts/m9_ccd_classic.png",
+    "vignette": 0.16
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica M9 CCD Natural",
+    "key": "m9_ccd_natural",
+    "lut": "luts/m9_ccd_natural.png",
+    "vignette": 0.16
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica M9 CCD Warm",
+    "key": "m9_ccd_warm",
+    "lut": "luts/m9_ccd_warm.png",
+    "vignette": 0.16
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica M9 CCD Night",
+    "key": "m9_ccd_ext_1",
+    "lut": "luts/m9_ccd_ext_1.png",
+    "vignette": 0.16
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica M9 CCD Vivid",
+    "key": "m9_ccd_ext_2",
+    "lut": "luts/m9_ccd_ext_2.png",
+    "vignette": 0.16
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Toning B&W",
+    "key": "eff_tbw",
+    "lut": "luts/eff_tbw.png",
+    "vignette": 0.18
+  },
+  {
+    "cat": "Leica",
+    "name": "Leica Classic Mono",
+    "key": "norm_classic_mono",
+    "lut": "luts/norm_classic_mono.png",
+    "vignette": 0.16
+  },
+  {
+    "cat": "Log / Pro",
+    "name": "HDR Tone",
+    "key": "hdr_tone",
+    "lut": "luts/hdr_tone.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio 2 Bright Red",
+    "key": "light_2_bright_red",
+    "lut": "luts/light_2_bright_red.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio 2 Dazzling",
+    "key": "light_2_dazzling",
+    "lut": "luts/light_2_dazzling.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio 2 Dreamland",
+    "key": "light_2_dreamland",
+    "lut": "luts/light_2_dreamland.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio 2 Gorgeous",
+    "key": "light_2_gorgeous",
+    "lut": "luts/light_2_gorgeous.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio 2 Lanshan",
+    "key": "light_2_lanshan",
+    "lut": "luts/light_2_lanshan.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio 2 Nostalgia",
+    "key": "light_2_nostalgia",
+    "lut": "luts/light_2_nostalgia.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio 2 Rainbow",
+    "key": "light_2_rainbow",
+    "lut": "luts/light_2_rainbow.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio Dot",
+    "key": "light_dot",
+    "lut": "luts/light_dot.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio Holi",
+    "key": "light_holi",
+    "lut": "luts/light_holi.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio Leaf",
+    "key": "light_leaf",
+    "lut": "luts/light_leaf.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio Movie",
+    "key": "light_movie",
+    "lut": "luts/light_movie.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio Nature",
+    "key": "light_nature",
+    "lut": "luts/light_nature.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio Rainbow",
+    "key": "light_rainbow",
+    "lut": "luts/light_rainbow.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio Shutter",
+    "key": "light_shutter",
+    "lut": "luts/light_shutter.png"
+  },
+  {
+    "cat": "Lighting",
+    "name": "Studio Stage",
+    "key": "light_stage",
+    "lut": "luts/light_stage.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Autumn",
+    "key": "scene_autumn",
+    "lut": "luts/scene_autumn.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Backlight",
+    "key": "scene_backlight",
+    "lut": "luts/scene_backlight.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Beach",
+    "key": "scene_beach",
+    "lut": "luts/scene_beach.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Buddha",
+    "key": "scene_buddha",
+    "lut": "luts/scene_buddha.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Building",
+    "key": "scene_building",
+    "lut": "luts/scene_building.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Candlelight",
+    "key": "scene_candlelight",
+    "lut": "luts/scene_candlelight.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Car",
+    "key": "scene_car",
+    "lut": "luts/scene_car.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Cat",
+    "key": "scene_cat",
+    "lut": "luts/scene_cat.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene City",
+    "key": "scene_city",
+    "lut": "luts/scene_city.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Cloud",
+    "key": "scene_cloud",
+    "lut": "luts/scene_cloud.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Common",
+    "key": "scene_common",
+    "lut": "luts/scene_common.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Cow",
+    "key": "scene_cow",
+    "lut": "luts/scene_cow.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Curry",
+    "key": "scene_curry",
+    "lut": "luts/scene_curry.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Diving",
+    "key": "scene_diving",
+    "lut": "luts/scene_diving.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Doc",
+    "key": "scene_doc",
+    "lut": "luts/scene_doc.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Flower",
+    "key": "scene_flower",
+    "lut": "luts/scene_flower.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Food",
+    "key": "scene_food",
+    "lut": "luts/scene_food.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Grass",
+    "key": "scene_grass",
+    "lut": "luts/scene_grass.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Green Plants",
+    "key": "scene_green_plants",
+    "lut": "luts/scene_green_plants.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Human",
+    "key": "scene_human",
+    "lut": "luts/scene_human.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Jewelry",
+    "key": "scene_jewelry",
+    "lut": "luts/scene_jewelry.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Maple Leaves",
+    "key": "scene_maple_leaves",
+    "lut": "luts/scene_maple_leaves.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Motorbike",
+    "key": "scene_motorbike",
+    "lut": "luts/scene_motorbike.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Night",
+    "key": "scene_night",
+    "lut": "luts/scene_night.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Overcast",
+    "key": "scene_overcast",
+    "lut": "luts/scene_overcast.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Ppt",
+    "key": "scene_ppt",
+    "lut": "luts/scene_ppt.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Sea",
+    "key": "scene_sea",
+    "lut": "luts/scene_sea.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Silhouette",
+    "key": "scene_silhouette",
+    "lut": "luts/scene_silhouette.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Sky",
+    "key": "scene_sky",
+    "lut": "luts/scene_sky.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Snow",
+    "key": "scene_snow",
+    "lut": "luts/scene_snow.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Succulent",
+    "key": "scene_succulent",
+    "lut": "luts/scene_succulent.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Sunrise Sunset",
+    "key": "scene_sunrise_sunset",
+    "lut": "luts/scene_sunrise_sunset.png"
+  },
+  {
+    "cat": "AI Scenes",
+    "name": "Scene Temple",
+    "key": "scene_temple",
+    "lut": "luts/scene_temple.png"
+  }
+]

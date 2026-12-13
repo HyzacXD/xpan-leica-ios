@@ -1,0 +1,24 @@
+# XPan Leica (iOS)
+
+Native SwiftUI + Metal CoreImage + AVFoundation camera and photo lab for iPhone (iOS 17+), built with `xtool`.
+
+## Highlights
+- **GCam-Style Vertical Portrait UI** with Dynamic Island clearance, floating EV slider, tap-to-focus, tap-and-hold **AE/AF LOCK**, and always-on continuous **AF-C**.
+- **Forced Physical Telephoto & Manual Macro**: Direct physical lens locking for Ultra-Wide (`0.5×`), Wide (`1×` / `2×`), Telephoto (`3× 77mm` / `5× 120mm`), plus a dedicated manual **Macro** button (zero unwanted auto-macro).
+- **Curved Semicircle Arc Zoom Wheel**: Swipe up on the lens bar and slide along the curved arc for continuous focal-length scrubbing with haptic optical detents.
+- **251 Filters & 3D LUTs** with grouped sections and pinned **★ Favorites** (Camera + Photo Lab):
+  - **LUNA.4I Neural AI Suite** (`LUNA Cinema`, `LUNA Vibrant`, `LUNA Real Color` — trained 6→24→16→3 residual MLPs + adaptive 17³ 3D LUT)
+  - **Leica Looks & Legendary M** (Leica Authentic/Vibrant/Classic/Chrome/Brass/Teal/B&W, Leica Color V3, Leica M9 CCD LUTs, Toning B&W)
+  - **Camera Looks** (Hasselblad Blue / Blue II, Kodak Portra 160, Sigma BF, Ricoh GR III, Fuji CC/NC/NN/C200, Kodak 5207/5219/Slide 64, Canon G12/G7X II, Lumix S9)
+  - **XPan & Analog Film Halation** (Natural, XPan Chrome, Golden Hour, Portra 400, Ektar 100, Velvia 50, Tri-X 400, CineStill 800T) + Film, Cinematic, Standard, Portrait, Studio Lighting, AI Scenes, Log/Pro, and custom `.cube` import.
+- **Computational Capture Modes**: Normal (`LUNA.4I`), Fast ZSL, Multi-Frame `HQ`, `HQ RAW` (DNG), `UP` (Ultra Pixel), `LUNA Night` (linear multi-frame merge), `Long Exposure` (mean + light-trail), `Double Exposure`, `Live Art`, gyro-guided `XPAN Panorama` (65:24), and mechanical wind-up `Self-Timer`.
+- **24 Leica, Hasselblad, XPan, 35mm Film & Polaroid Frames** with authentic Leica red-dot badge and EXIF metadata preservation.
+- **Vertically Formatted Cutscenes**: Portrait-native Launch Intro, interactive 5-slide Feature Tour, Film Develop choreography, HQ grid, and LUNA Night starfield dial.
+
+## Build `.ipa` Locally with `xtool`
+
+```bash
+xtool dev build --configuration release --ipa
+```
+
+Output is written to `xtool/XPanLeica.ipa`. Sideload via SideStore, AltStore, Sideloadly, or TrollStore, or run `xtool dev` with an iPhone connected over USB.

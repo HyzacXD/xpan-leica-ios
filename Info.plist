@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>XPan Leica</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.3</string>
+    <key>CFBundleVersion</key>
+    <string>4</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>UIStatusBarStyle</key>
+    <string>UIStatusBarStyleLightContent</string>
+    <key>UIStatusBarHidden</key>
+    <true/>
+    <key>UIUserInterfaceStyle</key>
+    <string>Dark</string>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+    </array>
+    <key>NSCameraUsageDescription</key>
+    <string>XPan Leica uses the camera to capture XPan 65:24, 4:3, HQ, RAW, Night, Long Exposure, and Live Art photos.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>XPan Leica reads photos from your library so you can apply Leica, Hasselblad, Film, and LUNA.4I color grading and frames.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>XPan Leica saves full-resolution photos, DNG RAW files, and framed prints to your Photos library with EXIF metadata preserved.</string>
+    <key>NSMotionUsageDescription</key>
+    <string>XPan Leica uses motion sensors for the electronic spirit level, tripod stability detection in LUNA Night, and guided XPan Panorama stitching.</string>
+</dict>
+</plist>

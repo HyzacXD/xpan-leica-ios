@@ -1,0 +1,37 @@
+name: Build iOS IPA (xtool)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install xtool
+        run: |
+          brew install xtool-org/tap/xtool || {
+            URL=$(curl -s https://api.github.com/repos/xtool-org/xtool/releases/latest \
+              | grep browser_download_url | grep -i macos | head -n 1 | cut -d '"' -f 4)
+            curl -L "$URL" -o xtool.zip
+            unzip -q xtool.zip -d /usr/local/bin
+            chmod +x /usr/local/bin/xtool
+          }
+
+      - name: Build release iOS .ipa
+        run: |
+          VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          xtool dev build --configuration release --ipa
+          mkdir -p dist
+          IPA=$(find . -maxdepth 4 -name "*.ipa" | head -n 1)
+          cp "$IPA" "dist/XPan-Leica-iOS-${VER}.ipa"
+          ls -lh "dist/XPan-Leica-iOS-${VER}.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XPan-Leica-iOS-IPA
+          path: dist/*.ipa
