@@ -15,14 +15,64 @@ struct FilterSection: Identifiable {
     let items: [FilterEntry]
 }
 
+enum FilterCollection: String, CaseIterable, Identifiable {
+    case leicaSignature = "Leica Signature"
+    case filmAndCameras = "Film & Cameras"
+    case cinemaPortrait = "Cinema & Portrait"
+    case scenesEveryday = "Scenes & Everyday"
+    case logPro         = "Log & Pro"
+    case customRecipes  = "Custom & Recipes"
+
+    var id: String { rawValue }
+
+    var iconName: String {
+        switch self {
+        case .leicaSignature: return "camera.aperture"
+        case .filmAndCameras: return "film"
+        case .cinemaPortrait: return "sparkles.rectangle.stack"
+        case .scenesEveryday: return "sun.haze"
+        case .logPro:         return "waveform.path.ecg"
+        case .customRecipes:  return "cube.transparent"
+        }
+    }
+
+    var tagline: String {
+        switch self {
+        case .leicaSignature: return "M9 Neural, M3 Mono & Iconic M"
+        case .filmAndCameras: return "Hasselblad, Portra, Fuji, GR & XPan"
+        case .cinemaPortrait: return "Cinema Grades, Portrait & Light"
+        case .scenesEveryday: return "AI Scene LUTs & Everyday Tones"
+        case .logPro:         return "Log Profiles & Technical LUTs"
+        case .customRecipes:  return "Imported .cube & Saved Recipes"
+        }
+    }
+
+    var rawCategories: [String] {
+        switch self {
+        case .leicaSignature: return ["Leica Neural", "Leica"]
+        case .filmAndCameras: return ["Camera Looks", "XPan & Film", "Film"]
+        case .cinemaPortrait: return ["Cinematic", "Portrait", "Lighting"]
+        case .scenesEveryday: return ["AI Scenes", "Standard"]
+        case .logPro:         return ["Log / Pro"]
+        case .customRecipes:  return ["Custom"]
+        }
+    }
+}
+
 final class LutCatalog: ObservableObject {
     static let shared = LutCatalog()
 
     static let favoritesCategory = "★ Favorites"
 
+    /// Streamlined top-level categories (replaces the old 14-tab clutter!)
     static let categories: [String] = [
-        "All", "★ Favorites", "Leica Neural", "Leica", "Camera Looks", "XPan & Film",
-        "Film", "Cinematic", "Standard", "Portrait", "Lighting", "AI Scenes", "Log / Pro", "Custom"
+        "All", "★ Favorites",
+        FilterCollection.leicaSignature.rawValue,
+        FilterCollection.filmAndCameras.rawValue,
+        FilterCollection.cinemaPortrait.rawValue,
+        FilterCollection.scenesEveryday.rawValue,
+        FilterCollection.logPro.rawValue,
+        FilterCollection.customRecipes.rawValue
     ]
 
     @Published private(set) var version: Int = 0
@@ -60,7 +110,46 @@ final class LutCatalog: ObservableObject {
         all().filter { favoriteKeys.contains($0.key) }
     }
 
-    /// Returns cleanly organized sections with Favorites always pinned at the top!
+    func entries(in collection: FilterCollection) -> [FilterEntry] {
+        let allowed = Set(collection.rawCategories)
+        return all().filter { allowed.contains($0.cat) }
+    }
+
+    func sections(for collection: FilterCollection) -> [FilterSection] {
+        let list = all()
+        var out: [FilterSection] = []
+        for rawCat in collection.rawCategories {
+            let items = list.filter { $0.cat == rawCat }
+            if !items.isEmpty {
+                out.append(FilterSection(
+                    id: "col_\(collection.rawValue)_\(rawCat)",
+                    title: Self.sectionHeaderTitle(for: rawCat),
+                    subtitle: "\(items.count) looks",
+                    isFavorites: false,
+                    items: items
+                ))
+            }
+        }
+        return out
+    }
+
+    /// Resolves the always-accessible Top 5 favorite entries (excluding Original which is always shown first).
+    func top5Entries(for pinnedKeys: [String]) -> [FilterEntry] {
+        var resolved: [FilterEntry] = []
+        var seen: Set<String> = ["original"]
+        for key in pinnedKeys {
+            guard !seen.contains(key) else { continue }
+            let e = byKey(key)
+            if e.key == key {
+                resolved.append(e)
+                seen.insert(key)
+            }
+            if resolved.count >= 5 { break }
+        }
+        return resolved
+    }
+
+    /// Returns cleanly organized sections with Favorites pinned at top, supporting both 6 curated collections and legacy category names.
     func groupedSections(category: String, searchQuery: String, lutOnly: Bool = false) -> [FilterSection] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let baseList: [FilterEntry]
@@ -73,6 +162,8 @@ final class LutCatalog: ObservableObject {
             return favs.isEmpty ? [] : [
                 FilterSection(id: "fav_only", title: "★ FAVORITES", subtitle: "\(favs.count) starred looks", isFavorites: true, items: favs)
             ]
+        } else if let col = FilterCollection(rawValue: category) {
+            return sections(for: col)
         } else if category != "All" {
             let catItems = byCategory(category)
             let favs = catItems.filter { favoriteKeys.contains($0.key) }

@@ -158,7 +158,17 @@ final class FastMetalPreviewView: UIView {
         }
 
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        ctx.render(finalCI, to: drawable.texture, commandBuffer: cmdBuf, bounds: bounds, colorSpace: colorSpace)
+        let dest = CIRenderDestination(
+            width: Int(bounds.width),
+            height: Int(bounds.height),
+            pixelFormat: drawable.texture.pixelFormat,
+            commandBuffer: cmdBuf,
+            mtlTextureProvider: { drawable.texture }
+        )
+        dest.colorSpace = colorSpace
+        // CAMetalLayer row 0 is TOP of screen; CoreImage y=0 is BOTTOM. isFlipped = true renders upright!
+        dest.isFlipped = true
+        _ = try? ctx.startTask(toRender: finalCI, from: bounds, to: dest, at: .zero)
 
         cmdBuf.addCompletedHandler { [weak self] _ in
             self?.renderSemaphore.signal()
@@ -1804,10 +1814,12 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
                 let ap = Double(dev.lensAperture)
                 let ev = LunaAiEngine.ev100(aperture: ap, exposureSec: exp, iso: Double(iso))
                 let tier = LunaAiEngine.sceneTier(ev100: ev, iso: Double(iso))
-                if abs(iso - currentISO) > 15 || tier != sceneTier {
-                    // Keep renderParams.sceneTier synced so Leica Authentic switches day/night LUT automatically
+                if abs(iso - currentISO) > 15 || abs(exp - currentShutterSec) > 0.002 || tier != sceneTier {
+                    // Keep renderParams synced with real EXIF exposure & zoom for LeicaDaylight / StockShading / IPE!
                     paramsLock.lock()
                     _renderParams.sceneTier = tier
+                    _renderParams.exposureSec = exp
+                    _renderParams.zoomRatio = Float(max(0.5, self.currentZoom))
                     paramsLock.unlock()
                     DispatchQueue.main.async {
                         self.currentISO = iso

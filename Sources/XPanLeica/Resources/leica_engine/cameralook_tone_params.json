@@ -1,0 +1,595 @@
+{
+  "cl_ricoh_gr3": {
+    "strength": 1.5,
+    "grain": 20.0,
+    "shadows": 30.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 10.0,
+    "roughness": 15.0,
+    "colorVariation": 0.0,
+    "vignette": -20.0,
+    "midpoint": 25.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_sigma_bf": {
+    "strength": 1.55,
+    "grain": 0.0,
+    "shadows": 0.0,
+    "midtones": 0.0,
+    "highlights": 0.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": 0.0,
+    "midpoint": 50.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_fuji_cc2": {
+    "strength": 1.5,
+    "grain": 0.0,
+    "shadows": 0.0,
+    "midtones": 0.0,
+    "highlights": 0.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": 0.0,
+    "midpoint": 50.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_pearl": {
+    "strength": 1.45,
+    "grain": 30.0,
+    "shadows": 30.0,
+    "midtones": 50.0,
+    "highlights": 15.0,
+    "grainSize": 10.0,
+    "roughness": 15.0,
+    "colorVariation": 10.0,
+    "vignette": -45.0,
+    "midpoint": 30.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      78.0,
+      85.0,
+      135.0,
+      137.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_pocket": {
+    "strength": 1.35,
+    "grain": 60.0,
+    "shadows": 30.0,
+    "midtones": 50.0,
+    "highlights": 15.0,
+    "grainSize": 10.0,
+    "roughness": 15.0,
+    "colorVariation": 10.0,
+    "vignette": -45.0,
+    "midpoint": 30.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_fuji_nn": {
+    "strength": 1.4,
+    "grain": 0.0,
+    "shadows": 0.0,
+    "midtones": 0.0,
+    "highlights": 0.0,
+    "grainSize": 0.0,
+    "roughness": 0.0,
+    "colorVariation": 0.0,
+    "vignette": 0.0,
+    "midpoint": 50.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_fuji_nc": {
+    "strength": 1.35,
+    "grain": 0.0,
+    "shadows": 0.0,
+    "midtones": 0.0,
+    "highlights": 0.0,
+    "grainSize": 0.0,
+    "roughness": 0.0,
+    "colorVariation": 0.0,
+    "vignette": 0.0,
+    "midpoint": 50.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_ricoh_pos": {
+    "strength": 1.4,
+    "grain": 30.0,
+    "shadows": 30.0,
+    "midtones": 50.0,
+    "highlights": 15.0,
+    "grainSize": 10.0,
+    "roughness": 15.0,
+    "colorVariation": 10.0,
+    "vignette": -10.0,
+    "midpoint": 50.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_ricoh_neg": {
+    "strength": 1.75,
+    "grain": 10.0,
+    "shadows": 50.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": -63.0,
+    "midpoint": 10.0,
+    "clarity": -10.0,
+    "luma": [
+      5.0,
+      0.0,
+      89.0,
+      88.0,
+      255.0,
+      241.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_allround_400": {
+    "strength": 1.5,
+    "grain": 50.0,
+    "shadows": 45.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 10.0,
+    "roughness": 15.0,
+    "colorVariation": 10.0,
+    "vignette": -10.0,
+    "midpoint": 50.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_hassel_blue": {
+    "strength": 1.7,
+    "grain": 20.0,
+    "shadows": 50.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": -35.0,
+    "midpoint": 20.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_kodak_5207": {
+    "strength": 1.5,
+    "grain": 25.0,
+    "shadows": 50.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": -50.0,
+    "midpoint": 30.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_fuji_cc": {
+    "strength": 1.4,
+    "grain": 50.0,
+    "shadows": 40.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 35.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": 0.0,
+    "midpoint": 50.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      105.0,
+      109.0,
+      197.0,
+      206.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_800t_cool": {
+    "strength": 1.5,
+    "grain": 0.0,
+    "shadows": 0.0,
+    "midtones": 0.0,
+    "highlights": 0.0,
+    "grainSize": 0.0,
+    "roughness": 0.0,
+    "colorVariation": 0.0,
+    "vignette": 0.0,
+    "midpoint": 50.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_fuji_c200": {
+    "strength": 1.4,
+    "grain": 60.0,
+    "shadows": 55.0,
+    "midtones": 20.0,
+    "highlights": 15.0,
+    "grainSize": 10.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": -45.0,
+    "midpoint": 0.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      149.0,
+      148.0,
+      193.0,
+      189.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      41.0,
+      36.0,
+      118.0,
+      115.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_canon_g7x2": {
+    "strength": 1.45,
+    "grain": 40.0,
+    "shadows": 40.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 20.0,
+    "roughness": 20.0,
+    "colorVariation": 20.0,
+    "vignette": -30.0,
+    "midpoint": 0.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_kodak_5219": {
+    "strength": 1.45,
+    "grain": 0.0,
+    "shadows": 0.0,
+    "midtones": 0.0,
+    "highlights": 0.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": 0.0,
+    "midpoint": 50.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_classic_u": {
+    "strength": 1.5,
+    "grain": 50.0,
+    "shadows": 50.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": -40.0,
+    "midpoint": 30.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_canon_g12": {
+    "strength": 1.5,
+    "grain": 25.0,
+    "shadows": 50.0,
+    "midtones": 35.0,
+    "highlights": 15.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": -35.0,
+    "midpoint": 35.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_kodak_64": {
+    "strength": 1.4,
+    "grain": 15.0,
+    "shadows": 30.0,
+    "midtones": 35.0,
+    "highlights": 15.0,
+    "grainSize": 10.0,
+    "roughness": 15.0,
+    "colorVariation": 10.0,
+    "vignette": -11.0,
+    "midpoint": 28.0,
+    "clarity": -6.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_portra_160": {
+    "strength": 1.45,
+    "grain": 25.0,
+    "shadows": 50.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": -50.0,
+    "midpoint": 30.0,
+    "clarity": 0.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_hassel_blue2": {
+    "strength": 1.4,
+    "grain": 10.0,
+    "shadows": 50.0,
+    "midtones": 30.0,
+    "highlights": 15.0,
+    "grainSize": 30.0,
+    "roughness": 30.0,
+    "colorVariation": 0.0,
+    "vignette": 0.0,
+    "midpoint": 50.0,
+    "clarity": -5.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  },
+  "cl_lumix_s9": {
+    "strength": 1.45,
+    "grain": 6.0,
+    "shadows": 6.0,
+    "midtones": 6.0,
+    "highlights": 6.0,
+    "grainSize": 6.0,
+    "roughness": 6.0,
+    "colorVariation": 0.0,
+    "vignette": -30.0,
+    "midpoint": 15.0,
+    "clarity": -10.0,
+    "luma": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ],
+    "rgb": [
+      0.0,
+      0.0,
+      255.0,
+      255.0
+    ]
+  }
+}

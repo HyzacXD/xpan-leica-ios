@@ -17,6 +17,8 @@ struct GCamCameraView: View {
     // Sheets & drawers
     @State private var showFilterSheet = false
     @State private var filterSheetLutOnly = false
+    @State private var showFilterLibrary = false
+    @State private var libraryInitialCollection: FilterCollection? = nil
     @State private var showProSheet = false
     @State private var showMoreSheet = false
     @State private var showSettings = false
@@ -196,6 +198,7 @@ struct GCamCameraView: View {
         .onChange(of: settings.filterKey) { _, _ in syncRenderParams() }
         .onChange(of: settings.filterStrength) { _, _ in syncRenderParams() }
         .onChange(of: settings.leicaStyle) { _, _ in syncRenderParams() }
+        .onChange(of: settings.authenticLighting) { _, _ in syncRenderParams() }
         .onChange(of: settings.body) { _, _ in syncRenderParams() }
         .onChange(of: settings.frameStyle) { _, _ in syncRenderParams() }
         .onChange(of: settings.autoFrame) { _, _ in syncRenderParams() }
@@ -229,6 +232,16 @@ struct GCamCameraView: View {
                 sampleImage: camera.lastCapturedFull ?? BundledMedia.image("tour_xpan.jpg"),
                 sampleExif: camera.lastCapturedExif,
                 filterName: activeFilterEntry.name
+            )
+        }
+        .sheet(isPresented: $showFilterLibrary) {
+            FilterLibrarySheet(
+                initialCollection: libraryInitialCollection,
+                onImportCube: { showCubeImporter = true },
+                onSaveRecipe: {
+                    newPresetName = "\(activeFilterEntry.name) Recipe"
+                    showSavePresetPrompt = true
+                }
             )
         }
         .fullScreenCover(isPresented: $showPhotoLab) {
@@ -310,7 +323,7 @@ struct GCamCameraView: View {
 
             Spacer(minLength: 6)
 
-            // Right cluster: Leica Style Toggle (Standard Top Bar) + LUT + Pro Edit
+            // Right cluster: Leica Style + Authentic Lighting Toggle + Pro Edit
             HStack(spacing: 7) {
                 Button {
                     AudioHapticsEngine.shared.playFilterTick()
@@ -321,13 +334,13 @@ struct GCamCameraView: View {
                     HStack(spacing: 5) {
                         Circle()
                             .fill(settings.leicaStyle == .off ? Color.white.opacity(0.35) : XPanTheme.leicaRed)
-                            .frame(width: 8, height: 8)
+                            .frame(width: 7.5, height: 7.5)
                         Text(settings.leicaStyle == .off ? "LEICA" : settings.leicaStyle.shortLabel)
                             .font(.system(size: 11, weight: .black))
                             .tracking(0.4)
                     }
                     .foregroundColor(settings.leicaStyle == .off ? .white.opacity(0.82) : .white)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 9.5)
                     .padding(.vertical, 7.5)
                     .background(
                         settings.leicaStyle == .off
@@ -343,23 +356,30 @@ struct GCamCameraView: View {
                     .clipShape(Capsule())
                 }
 
+                // Dedicated Authentic Lighting Toggle (FilmInput + LCT1 + LeicaDaylight + StockShading + Vision Person Mask!)
                 Button {
                     AudioHapticsEngine.shared.playFilterTick()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                        closeOtherSheets(except: .filter)
-                        filterSheetLutOnly = true
-                        activeFilterCategory = "Custom"
-                        showFilterSheet = true
-                    }
+                    settings.authenticLighting.toggle()
+                    showToast(settings.authenticLighting ? "Authentic Lighting: ON (LCT1 + Vision Mask)" : "Authentic Lighting: OFF")
                 } label: {
-                    Text("LUT")
-                        .font(.system(size: 11.5, weight: .heavy))
-                        .foregroundColor(activeFilterEntry.customURL != nil ? .black : .white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7.5)
-                        .background(activeFilterEntry.customURL != nil ? XPanTheme.orange : Color(white: 0.16))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                        .clipShape(Capsule())
+                    HStack(spacing: 4) {
+                        Image(systemName: settings.authenticLighting ? "sun.max.fill" : "sun.max")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("LIGHT")
+                            .font(.system(size: 10.5, weight: .black))
+                            .tracking(0.3)
+                    }
+                    .foregroundColor(settings.authenticLighting ? .black : .white.opacity(0.82))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 7.5)
+                    .background(settings.authenticLighting ? XPanTheme.amber : Color(white: 0.14).opacity(0.92))
+                    .overlay(
+                        Capsule().stroke(
+                            settings.authenticLighting ? XPanTheme.amber : Color.white.opacity(0.16),
+                            lineWidth: settings.authenticLighting ? 1.4 : 1
+                        )
+                    )
+                    .clipShape(Capsule())
                 }
 
                 topIconButton(systemName: "slider.horizontal.3", active: !adjust.isZero || !manualParams.isAutoExposure) {
@@ -1086,146 +1106,169 @@ struct GCamCameraView: View {
         }
     }
 
-    // MARK: - 5. Filter / LUT & 2D Tone×Color Palette Bottom Sheet (Sectioned + Favorites!)
+    // MARK: - 5. Compact Top-5 Quick Filter & 2D Palette Sheet (Full 251-Look Browser in Library Submenu!)
 
     private func filterAndPaletteSheet(h: CGFloat) -> some View {
-        let sections = catalog.groupedSections(
-            category: activeFilterCategory,
-            searchQuery: filterSearchQuery,
-            lutOnly: filterSheetLutOnly
-        )
+        let top5 = catalog.top5Entries(for: settings.pinnedFavorites)
+        let activeEntry = activeFilterEntry
+        let activeOutsideTop5 = (activeEntry.key != "original" && !top5.contains(where: { $0.key == activeEntry.key }))
 
-        return VStack(spacing: 9) {
-            // Grab handle + Header
+        return VStack(spacing: 11) {
+            // Grab handle
             Capsule()
                 .fill(Color.white.opacity(0.28))
                 .frame(width: 40, height: 4)
                 .padding(.top, 8)
 
-            HStack {
-                Text(filterSheetLutOnly ? "Custom .cube LUTs & Presets" : "Filters & Leica Neural (\(catalog.all().count))")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.white)
-                Spacer()
-                Button {
-                    showCubeImporter = true
-                } label: {
-                    Label("+ .cube", systemImage: "square.and.arrow.down")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(XPanTheme.orange)
-                        .clipShape(Capsule())
+            // Clean Leica Header: Active Look + "All Looks ›" Library Submenu trigger
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(activeEntry.name)
+                            .font(.system(size: 14.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        if let badge = FilterLibrarySheet.badge(for: activeEntry) {
+                            Text(badge)
+                                .font(.system(size: 9, weight: .black))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(activeEntry.isLunaAi ? XPanTheme.leicaRed : Color.white.opacity(0.16))
+                                .clipShape(Capsule())
+                        }
+                    }
+                    Text("Top 5 Quick Strip · Tap Library for all \(catalog.all().count) looks")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.white.opacity(0.48))
                 }
+                Spacer()
+
+                Button {
+                    AudioHapticsEngine.shared.playFilterTick()
+                    libraryInitialCollection = nil
+                    showFilterSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        showFilterLibrary = true
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.grid.2x2.fill")
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text("All Looks")
+                            .font(.system(size: 11.5, weight: .bold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6.5)
+                    .background(XPanTheme.orange)
+                    .clipShape(Capsule())
+                }
+
                 Button {
                     withAnimation { showFilterSheet = false }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 28)
                         .background(Color.white.opacity(0.14))
                         .clipShape(Circle())
                 }
             }
             .padding(.horizontal, 16)
 
-            // Search bar
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
-                    .foregroundColor(.gray)
-                TextField("Search Leica, Hasselblad, Portra, Fuji, LUNA...", text: $filterSearchQuery)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(.white)
-                if !filterSearchQuery.isEmpty {
-                    Button { filterSearchQuery = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundColor(.gray)
-                    }
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Color.white.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .padding(.horizontal, 16)
+            // Always-Accessible Top 5 Favorites Strip (+ Original + Current if outside Top 5)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    // Original tile
+                    quickFilterCard(
+                        title: "Original",
+                        tag: "RAW",
+                        accent: .white.opacity(0.55),
+                        isSelected: settings.filterKey == "original",
+                        isPinned: false,
+                        showPinAction: false,
+                        onTap: {
+                            AudioHapticsEngine.shared.playFilterTick()
+                            settings.filterKey = "original"
+                        },
+                        onPin: {}
+                    )
 
-            // Category Strip (with ★ Favorites tab!)
-            if !filterSheetLutOnly {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(LutCatalog.categories, id: \.self) { cat in
-                            let sel = (activeFilterCategory == cat)
-                            let isFavTab = (cat == LutCatalog.favoritesCategory)
-                            Button {
+                    // If user picked a look from the Library Submenu that isn't in Top 5 yet, show it right here with a 1-tap ★ Pin!
+                    if activeOutsideTop5 {
+                        quickFilterCard(
+                            title: activeEntry.name,
+                            tag: FilterLibrarySheet.badge(for: activeEntry) ?? "ACTIVE",
+                            accent: FilterLibrarySheet.accent(for: activeEntry),
+                            isSelected: true,
+                            isPinned: false,
+                            showPinAction: true,
+                            onTap: {},
+                            onPin: {
+                                AudioHapticsEngine.shared.hapticSelection()
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    settings.togglePinFavorite(activeEntry.key)
+                                }
+                                showToast("Pinned \(activeEntry.name) to Top 5")
+                            }
+                        )
+                    }
+
+                    // User's Top 5 Favorites
+                    ForEach(top5) { entry in
+                        quickFilterCard(
+                            title: entry.name,
+                            tag: FilterLibrarySheet.badge(for: entry) ?? entry.cat.prefix(6).uppercased(),
+                            accent: FilterLibrarySheet.accent(for: entry),
+                            isSelected: settings.filterKey == entry.key,
+                            isPinned: true,
+                            showPinAction: false,
+                            onTap: {
                                 AudioHapticsEngine.shared.playFilterTick()
-                                activeFilterCategory = cat
-                            } label: {
-                                Text(isFavTab && !catalog.favoriteKeys.isEmpty ? "★ Favorites (\(catalog.favoriteKeys.count))" : cat)
-                                    .font(.system(size: 11.5, weight: sel ? .bold : .medium))
-                                    .foregroundColor(sel ? .black : (isFavTab ? XPanTheme.amber : .white.opacity(0.78)))
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
-                                    .background(sel ? (isFavTab ? XPanTheme.amber : XPanTheme.orange) : Color.white.opacity(0.09))
-                                    .clipShape(Capsule())
-                            }
-                        }
+                                settings.filterKey = entry.key
+                            },
+                            onPin: {}
+                        )
                     }
-                    .padding(.horizontal, 16)
+
+                    // Trailing "Browse All" card
+                    Button {
+                        AudioHapticsEngine.shared.playFilterTick()
+                        libraryInitialCollection = nil
+                        showFilterSheet = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                            showFilterLibrary = true
+                        }
+                    } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(XPanTheme.orange)
+                            Text("Browse\n\(catalog.all().count)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.white.opacity(0.75))
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(width: 72, height: 64)
+                        .background(Color.white.opacity(0.06))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13)
+                                .stroke(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 13))
+                    }
+                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 16)
             }
 
-            // Sectioned Scrollable Filter List (Favorites pinned to top + titled sections!)
-            ScrollView {
-                if sections.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: activeFilterCategory == LutCatalog.favoritesCategory ? "star" : "magnifyingglass")
-                            .font(.system(size: 26))
-                            .foregroundColor(XPanTheme.amber.opacity(0.7))
-                        Text(activeFilterCategory == LutCatalog.favoritesCategory
-                             ? "No favorites yet — tap ☆ on any filter to pin it to the top."
-                             : "No matching filters found.")
-                            .font(.system(size: 12.5))
-                            .foregroundColor(.white.opacity(0.55))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 28)
-                    }
-                    .padding(.vertical, 32)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 6, pinnedViews: [.sectionHeaders]) {
-                        ForEach(sections) { sec in
-                            Section {
-                                ForEach(sec.items) { entry in
-                                    filterRow(entry: entry)
-                                }
-                            } header: {
-                                HStack {
-                                    Text(sec.title)
-                                        .font(.system(size: 10.5, weight: .black))
-                                        .tracking(1.4)
-                                        .foregroundColor(sec.isFavorites ? XPanTheme.amber : XPanTheme.orange)
-                                    Spacer()
-                                    Text(sec.subtitle)
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundColor(.white.opacity(0.45))
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color(red: 0.085, green: 0.085, blue: 0.10).opacity(0.96))
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                }
-            }
-
-            // 2D Tone × Color Palette Pad (exact PaletteViews.kt behavior!)
-            PalettePad2D(palette: $palette, accentColor: accentForFilter(activeFilterEntry))
-                .frame(height: 98)
+            // 2D Tone × Color Palette Pad (compact live sculpt)
+            PalettePad2D(palette: $palette, accentColor: accentForFilter(activeEntry))
+                .frame(height: 92)
                 .padding(.horizontal, 16)
 
             // Strength Slider
@@ -1242,10 +1285,9 @@ struct GCamCameraView: View {
                     .frame(width: 38, alignment: .trailing)
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 18)
+            .padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: h * 0.64)
         .background(
             LinearGradient(
                 colors: [Color(red: 0.10, green: 0.10, blue: 0.12).opacity(0.97), Color(red: 0.06, green: 0.06, blue: 0.07).opacity(0.99)],
@@ -1256,77 +1298,59 @@ struct GCamCameraView: View {
         .overlay(RoundedRectangle(cornerRadius: 26).stroke(Color.white.opacity(0.10), lineWidth: 1))
     }
 
-    private func filterRow(entry: FilterEntry) -> some View {
-        let isSel = (entry.key == settings.filterKey)
-        let isFav = catalog.isFavorite(entry.key)
-        return HStack(spacing: 10) {
-            Button {
-                AudioHapticsEngine.shared.playFilterTick()
-                settings.filterKey = entry.key
-            } label: {
-                HStack(spacing: 10) {
+    private func quickFilterCard(
+        title: String,
+        tag: String,
+        accent: Color,
+        isSelected: Bool,
+        isPinned: Bool,
+        showPinAction: Bool,
+        onTap: @escaping () -> Void,
+        onPin: @escaping () -> Void
+    ) -> some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(accentForFilter(entry))
-                        .frame(width: 4, height: 28)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(entry.name)
-                            .font(.system(size: 13.5, weight: isSel ? .bold : .semibold))
-                            .foregroundColor(.white)
-                        Text(filterSubtitle(entry))
-                            .font(.system(size: 10.5))
-                            .foregroundColor(.white.opacity(0.50))
-                    }
+                        .fill(accent)
+                        .frame(width: 14, height: 3.5)
                     Spacer()
-                    if entry.isLunaAi {
-                        Text(entry.aiMode == LeicaApkEngine.modeM3Monopan ? "M3" : "M9")
-                            .font(.system(size: 9.5, weight: .black))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(XPanTheme.leicaRed)
-                            .clipShape(Capsule())
+                    if showPinAction {
+                        Button(action: onPin) {
+                            Image(systemName: "star")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(XPanTheme.amber)
+                        }
+                        .buttonStyle(.plain)
+                    } else if isPinned {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 8.5))
+                            .foregroundColor(XPanTheme.amber.opacity(0.85))
                     }
                 }
-                .contentShape(Rectangle())
+                Spacer(minLength: 0)
+                Text(title)
+                    .font(.system(size: 11.5, weight: isSelected ? .bold : .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                Text(tag)
+                    .font(.system(size: 8.5, weight: .black))
+                    .tracking(0.5)
+                    .foregroundColor(isSelected ? XPanTheme.orange : .white.opacity(0.45))
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
-
-            // Favorite Star Button
-            Button {
-                AudioHapticsEngine.shared.hapticSelection()
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    catalog.toggleFavorite(entry.key)
-                }
-            } label: {
-                Image(systemName: isFav ? "star.fill" : "star")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(isFav ? XPanTheme.amber : .white.opacity(0.35))
-                    .frame(width: 30, height: 30)
-            }
-            .buttonStyle(.plain)
-
-            if entry.customURL != nil || entry.savedPreset != nil {
-                Button {
-                    catalog.deleteCustomEntry(entry)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12))
-                        .foregroundColor(.red.opacity(0.8))
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(.plain)
-            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(width: 96, height: 64, alignment: .topLeading)
+            .background(isSelected ? XPanTheme.orange.opacity(0.20) : Color.white.opacity(0.07))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13)
+                    .stroke(isSelected ? XPanTheme.orange : Color.white.opacity(0.12), lineWidth: isSelected ? 1.5 : 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 13))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(isSel ? XPanTheme.orange.opacity(0.18) : Color.white.opacity(0.05))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(isSel ? XPanTheme.orange : Color.clear, lineWidth: 1.2)
-                )
-        )
+        .buttonStyle(.plain)
     }
 
     // MARK: - 6. Pro Manual & Color Adjustment Sheet (56% H)
@@ -1801,7 +1825,10 @@ struct GCamCameraView: View {
             filterKey: settings.filterKey,
             filterStrength: settings.filterStrength,
             leicaStyle: settings.leicaStyle,
+            authenticLighting: settings.authenticLighting,
             sceneTier: camera.sceneTier,
+            exposureSec: camera.currentShutterSec,
+            zoomRatio: Float(max(0.5, camera.currentZoom)),
             palette: palette,
             adjust: adjust,
             body: settings.body,

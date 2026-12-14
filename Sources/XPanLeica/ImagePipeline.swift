@@ -172,13 +172,14 @@ final class ImagePipeline {
         isPreview: Bool = false,
         statsOverride: LunaSceneStats? = nil
     ) -> CIImage {
-        // Fast zero-overhead pass-through when Original with no overlays/adjustments
-        if params.filterKey == "original" && params.leicaStyle == .off && params.palette.isNeutral && params.adjust.isZero {
+        // Fast zero-overhead pass-through when Original with no overlays/adjustments/Authentic Lighting
+        if params.filterKey == "original" && params.leicaStyle == .off && !params.authenticLighting && params.palette.isNeutral && params.adjust.isZero {
             return input
         }
 
         var ci = input
         let extent = ci.extent
+        let originalInput = input
 
         // Resolve saved user preset if active
         var effectiveKey = params.filterKey
@@ -201,8 +202,19 @@ final class ImagePipeline {
         let entry = LutCatalog.shared.byKey(effectiveKey)
         let scaledStrength = max(0, min(1.8, effectiveStrength * effectivePalette.colorCharacter))
         let isLowLight = (params.sceneTier == .dim || params.sceneTier == .dark || iso >= 640)
+        let metrics = LeicaApkEngine.shared.analyzeScene(
+            ci,
+            iso: iso,
+            exposureSec: params.exposureSec,
+            aperture: 1.8
+        )
 
-        // 1. Primary Filter (Genuine leica.apk Neural M9/M3 Engine, 3D LUT, XPan Procedural, or Leica Preset)
+        // 0. High-ISO Quality80 ChromaPass & LowLightPass (full captures only, runs before grading so color stays clean!)
+        if !isPreview && (iso >= 400.0 || isLowLight) {
+            ci = LeicaQuality80Engine.shared.applyChromaAndLowLightPass(to: ci, iso: iso, metrics: metrics)
+        }
+
+        // 1. Primary Filter (Genuine leica.apk Neural M9/M3 Engine, CameraLook CLU1 + ToneMath.film, 3D LUT, XPan, or Leica Preset)
         if scaledStrength > 0.002 {
             if let aiMode = entry.aiMode, aiMode != 0 {
                 if let customEngine = customNeuralStyleEngine, customEngine.isLoaded {
@@ -213,25 +225,54 @@ final class ImagePipeline {
                         mode: aiMode,
                         strength: min(1.0, scaledStrength),
                         iso: iso,
-                        isPreview: isPreview
+                        exposureSec: params.exposureSec,
+                        aperture: 1.8,
+                        zoomRatio: params.zoomRatio,
+                        isPreview: isPreview,
+                        applyInternalMadrid: false // Composed ONCE cleanly at Stage 5 (zero double-apply!)
                     )
                 }
             } else if let cube = LutCatalog.shared.loadCube(for: entry) {
                 ci = applyCube(to: ci, cube: cube, strength: min(1.0, scaledStrength))
+                // Exact ToneCatalog + ToneMath.film (grain/vignette/clarity/curves) + NightHighlights.shoulder for all 23 cl_* looks!
+                if entry.key.hasPrefix("cl_") {
+                    ci = CameraLookToneEngine.shared.applyCameraLookTone(
+                        to: ci,
+                        filterKey: entry.key,
+                        strength: min(1.0, scaledStrength),
+                        isPreview: isPreview
+                    )
+                    if !isPreview {
+                        ci = CameraLookToneEngine.shared.applyNightHighlightsShoulder(to: ci, metrics: metrics)
+                    }
+                }
             } else if let xpan = entry.xpan {
                 let cube = buildXPanCube(key: entry.key, math: xpan)
                 ci = applyCube(to: ci, cube: cube, strength: min(1.0, scaledStrength))
             } else if let preset = entry.preset, preset != "original" {
-                ci = applyLeicaPreset(to: ci, preset: preset, strength: min(1.0, scaledStrength), isLowLight: isLowLight)
+                ci = applyLeicaPreset(to: ci, preset: preset, strength: min(1.0, scaledStrength), isLowLight: isLowLight, metrics: metrics, zoomRatio: params.zoomRatio, isPreview: isPreview)
             }
         }
 
-        // 2. Global Leica Style Processing (Genuine leica.apk 3D LUT pipeline!)
-        // Avoid double-applying if user already picked Leica Authentic / Vibrant as primary filter.
-        if effectiveLeicaStyle == .authentic && entry.preset != "leica_authentic" {
-            ci = applyAuthenticLeicaApkLook(to: ci, isVibrant: false, strength: 0.90, isLowLight: isLowLight)
-        } else if effectiveLeicaStyle == .vibrant && entry.preset != "leica_vibrant" {
-            ci = applyAuthenticLeicaApkLook(to: ci, isVibrant: true, strength: 0.90, isLowLight: isLowLight)
+        // 2. Global Leica Style Processing (Genuine leica.apk 3D LUT + LeicaDaylight + StockShading + IPE!)
+        // Avoid double-applying if user already picked Leica Authentic / Vibrant / M9 Neural as primary filter.
+        let alreadyLeicaNeural = (entry.aiMode ?? 0) != 0
+        if effectiveLeicaStyle == .authentic && entry.preset != "leica_authentic" && !alreadyLeicaNeural {
+            ci = applyAuthenticLeicaApkLook(to: ci, isVibrant: false, strength: 0.90, isLowLight: isLowLight, metrics: metrics, zoomRatio: params.zoomRatio, isPreview: isPreview)
+        } else if effectiveLeicaStyle == .vibrant && entry.preset != "leica_vibrant" && !alreadyLeicaNeural {
+            ci = applyAuthenticLeicaApkLook(to: ci, isVibrant: true, strength: 0.90, isLowLight: isLowLight, metrics: metrics, zoomRatio: params.zoomRatio, isPreview: isPreview)
+        }
+
+        // 2B. Dedicated Authentic Lighting Pipeline (Genuine leica.apk Dimensional Light + SceneColorTransfer LCT1 + Vision Person Mask!)
+        if params.authenticLighting {
+            ci = applyAuthenticLightingPipeline(
+                to: ci,
+                original: originalInput,
+                metrics: metrics,
+                iso: iso,
+                zoomRatio: params.zoomRatio,
+                isPreview: isPreview
+            )
         }
 
         // 3. 2D Tone × Color Palette (exact Palette.kt gamma + vibrance)
@@ -271,14 +312,34 @@ final class ImagePipeline {
             ci = tt.outputImage ?? ci
         }
 
-        // 5. FilmFx & Verbatim MadridShader Density Finish (frag_madrid.c from leica.apk!)
+        // 5. FilmFx & Single Unified Verbatim MadridShader Density Finish (frag_madrid.c — NEVER double-applied!)
         let effHalo = min(1.0, entry.defaultHalo * min(1.0, scaledStrength) + effectiveAdjust.halationBoost / 100.0)
         let effSoftGlow = min(1.0, entry.defaultSoftGlow * min(1.0, scaledStrength))
-        // Note: Leica Neural M9/M3 modes already apply their tuned MadridShader finish internally; avoid double-vignetting!
+
+        let neuralVig: Double = {
+            switch entry.aiMode {
+            case LeicaApkEngine.modeM9Legendary: return 0.72 * min(1.0, scaledStrength)
+            case LeicaApkEngine.modeM9Vibrant:   return 0.42 * min(1.0, scaledStrength)
+            case LeicaApkEngine.modeM3Monopan:   return 0.72 * min(1.0, scaledStrength)
+            default: return 0.0
+            }
+        }()
         let styleVig: Double = effectiveLeicaStyle == .authentic ? 0.62 : (effectiveLeicaStyle == .vibrant ? 0.24 : 0.0)
-        let baseVig: Double = entry.isLunaAi ? 0.0 : max(entry.defaultVignette * min(1.0, scaledStrength) * 1.4, styleVig)
+        let authLightVig: Double = params.authenticLighting ? 0.34 : 0.0
+        // Take max() once so Neural + Global Style + Authentic Lighting NEVER stack Madrid twice!
+        let baseVig: Double = max(max(neuralVig, entry.defaultVignette * min(1.0, scaledStrength) * 1.4), max(styleVig, authLightVig))
         let effVig = min(1.0, baseVig + effectiveAdjust.vignetteBoost / 100.0)
-        let effGrain = min(1.0, (entry.isLunaAi ? 0.0 : entry.defaultGrain * min(1.0, scaledStrength)) + effectiveAdjust.grainBoost / 100.0)
+
+        let neuralGrain: Double = {
+            switch entry.aiMode {
+            case LeicaApkEngine.modeM9Legendary, LeicaApkEngine.modeM9Vibrant: return 0.26 * min(1.0, scaledStrength)
+            case LeicaApkEngine.modeM3Monopan: return 0.0 // M3Mono already renders authentic bilinear silver-halide grain!
+            default: return 0.0
+            }
+        }()
+        // CameraLook cl_* already renders its exact ToneMath.film 3-band grain
+        let baseGrain = entry.key.hasPrefix("cl_") ? 0.0 : max(neuralGrain, entry.defaultGrain * min(1.0, scaledStrength))
+        let effGrain = min(1.0, baseGrain + effectiveAdjust.grainBoost / 100.0)
 
         if !isPreview {
             // Full dual-radius colored Halation (FilmFx.kt)
@@ -304,7 +365,7 @@ final class ImagePipeline {
             }
         }
 
-        // Authentic leica.apk MadridShader density vignette + 6-tap hash grain (replaces cheap generic CIVignette/CIRandomGenerator!)
+        // Single unified MadridShader density vignette + 6-tap hash grain
         let madridNoise: Float = isPreview ? 0.0 : Float(effGrain * 0.16)
         if effVig > 0.01 || madridNoise > 0.002 {
             if let madrid = LeicaApkEngine.shared.applyMadridFinish(
@@ -319,23 +380,113 @@ final class ImagePipeline {
         return ci.cropped(to: extent)
     }
 
-    // MARK: - Authentic leica.apk 3D LUT Color Science (Leica Authentic & Leica Vibrant)
+    // MARK: - Authentic Lighting Pipeline (Dimensional Optical Sculpt + SceneColorTransfer LCT1 + Vision Person Mask)
 
-    /// Applies genuine 3D LUTs extracted directly from Xiaomi/Leica Camera (`leica.apk`):
-    /// - Leica Authentic: `lut_cvstyle_bixi_common.png` (daylight/indoor) or `lut_cvstyle_bixi_night.png` (dim/dark)
-    /// - Leica Vibrant: Leica CV-Style base + `lut_n_vibrance_plus.png` + `lut_n_tone_plus.png` from `leica.apk`
-    private func applyAuthenticLeicaApkLook(to ci: CIImage, isVibrant: Bool, strength: Double, isLowLight: Bool) -> CIImage {
+    private func applyAuthenticLightingPipeline(
+        to input: CIImage,
+        original: CIImage,
+        metrics: LeicaSceneMetrics,
+        iso: Float,
+        zoomRatio: Float,
+        isPreview: Bool
+    ) -> CIImage {
+        var ci = input
+        if !isPreview {
+            if let film = LeicaApkEngine.shared.applyFilmInput(to: ci, metrics: metrics, iso: iso, mono: false) {
+                ci = blend(original: ci, filtered: film, amount: 0.72)
+            }
+            ci = SceneColorTransferAndReferenceEngine.shared.applyAdaptiveReferenceTone(
+                to: ci,
+                metrics: metrics,
+                strength: 0.45,
+                isPreview: false
+            )
+            if let dl = LeicaApkEngine.shared.applyLeicaDaylight(to: ci, metrics: metrics, isVibrant: false) {
+                ci = blend(original: ci, filtered: dl, amount: 0.65)
+            }
+            ci = CameraLookToneEngine.shared.applyNightHighlightsShoulder(to: ci, metrics: metrics)
+            if let sh = LeicaParamsShadingEngine.shared.applyAdaptiveLookupAndShading(
+                to: ci,
+                useM3: false,
+                metrics: metrics,
+                zoomRatio: zoomRatio,
+                sceneName: "common",
+                applyShading: true,
+                lutStrength: 0.20,
+                shadingStrength: 0.55
+            ) {
+                ci = sh
+            }
+            ci = LeicaIpeAeEngine.shared.applyIpeColorAndGamma(to: ci, metrics: metrics, zoomRatio: zoomRatio, strength: 0.25)
+            ci = LeicaQuality80Engine.shared.applyLm9StatsBalance(to: ci, strength: 0.16)
+            ci = LeicaQuality80Engine.shared.applyPersonMaskedFinish(
+                original: original,
+                graded: ci,
+                subjectLightLift: 0.09,
+                skinProtectStrength: 0.35,
+                isPreview: false
+            )
+        } else {
+            ci = SceneColorTransferAndReferenceEngine.shared.applyAdaptiveReferenceTone(
+                to: ci,
+                metrics: metrics,
+                strength: 0.40,
+                isPreview: true
+            )
+            if let dl = LeicaApkEngine.shared.applyLeicaDaylight(to: ci, metrics: metrics, isVibrant: false) {
+                ci = blend(original: ci, filtered: dl, amount: 0.55)
+            }
+            if let pv = LeicaApkEngine.shared.applyPreviewLmLook(to: ci, mode: 4, strength: 0.40) {
+                ci = pv
+            }
+            ci = LeicaQuality80Engine.shared.applyPersonMaskedFinish(
+                original: original,
+                graded: ci,
+                subjectLightLift: 0.08,
+                skinProtectStrength: 0.30,
+                isPreview: true
+            )
+        }
+        return ci
+    }
+
+    // MARK: - Authentic leica.apk 3D LUT + Daylight + StockShading + IPE Color Science
+
+    private func applyAuthenticLeicaApkLook(
+        to ci: CIImage,
+        isVibrant: Bool,
+        strength: Double,
+        isLowLight: Bool,
+        metrics: LeicaSceneMetrics,
+        zoomRatio: Float,
+        isPreview: Bool
+    ) -> CIImage {
         let baseLutName = isLowLight ? "cv_bixi_night.png" : "cv_bixi_common.png"
         var out = ci
         if let cvCube = LutCatalog.shared.loadBundledCube(fileName: baseLutName) {
             out = applyCube(to: out, cube: cvCube, strength: isVibrant ? strength * 0.55 : strength)
         }
-        if isVibrant {
-            if let vibCube = LutCatalog.shared.loadBundledCube(fileName: "n_vib_p.png") {
-                out = applyCube(to: out, cube: vibCube, strength: strength * 0.38)
+        if let dl = LeicaApkEngine.shared.applyLeicaDaylight(to: out, metrics: metrics, isVibrant: isVibrant) {
+            out = blend(original: out, filtered: dl, amount: isVibrant ? strength * 0.55 : strength * 0.45)
+        }
+        if !isPreview {
+            if let sh = LeicaParamsShadingEngine.shared.applyAdaptiveLookupAndShading(
+                to: out,
+                useM3: false,
+                metrics: metrics,
+                zoomRatio: zoomRatio,
+                sceneName: isLowLight ? "night" : "common",
+                applyShading: true,
+                lutStrength: isVibrant ? 0.18 : 0.25,
+                shadingStrength: isVibrant ? 0.35 : 0.55
+            ) {
+                out = sh
             }
-            if let toneCube = LutCatalog.shared.loadBundledCube(fileName: "n_tone_p.png") {
-                out = applyCube(to: out, cube: toneCube, strength: strength * 0.20)
+            out = LeicaIpeAeEngine.shared.applyIpeColorAndGamma(to: out, metrics: metrics, zoomRatio: zoomRatio, strength: 0.22)
+            out = CameraLookToneEngine.shared.applyNightHighlightsShoulder(to: out, metrics: metrics)
+        } else if isVibrant {
+            if let pv = LeicaApkEngine.shared.applyPreviewLmLook(to: out, mode: 3, strength: Float(strength * 0.35)) {
+                out = pv
             }
         }
         return out
@@ -358,9 +509,13 @@ final class ImagePipeline {
             ci = cropToBody(ci, body: params.body)
         }
 
-        // 2. Color Grading + Leica Neural M9/M3 + FilmFx + Madrid Finish
+        // 2. Color Grading + Leica Neural M9/M3 + Authentic Lighting + CameraLook + StockShading + IPE + Madrid
         let entry = LutCatalog.shared.byKey(params.filterKey)
-        ci = applyGrading(to: ci, params: params, iso: Float(exif.iso ?? 100), isPreview: false, statsOverride: nil)
+        var effectiveParams = params
+        if let expTime = exif.exposureTime, expTime > 0 {
+            effectiveParams.exposureSec = expTime
+        }
+        ci = applyGrading(to: ci, params: effectiveParams, iso: Float(exif.iso ?? 100), isPreview: false, statsOverride: nil)
 
         guard let cg = ciContext.createCGImage(ci, from: ci.extent) else { return nil }
         var outImage = UIImage(cgImage: cg)
@@ -730,6 +885,9 @@ final class ImagePipeline {
         meta[kCGImagePropertyTIFFDictionary] = tiff
 
         CGImageDestinationAddImage(dest, cg, meta as CFDictionary)
+        if let gainmapAux = exif.hdrGainmapAuxiliary {
+            CGImageDestinationAddAuxiliaryDataInfo(dest, kCGImageAuxiliaryDataTypeHDRGainMap, gainmapAux as CFDictionary)
+        }
         guard CGImageDestinationFinalize(dest) else {
             throw NSError(domain: "XPanLeica", code: 12, userInfo: [NSLocalizedDescriptionKey: "JPEG finalize error"])
         }
@@ -762,8 +920,10 @@ final class ImagePipeline {
         let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
         let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
         let isos = exif?[kCGImagePropertyExifISOSpeedRatings] as? [Int]
+        let gainmapAux = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) as? [AnyHashable: Any]
         return ExifMetadata(
             rawProperties: props,
+            hdrGainmapAuxiliary: gainmapAux,
             make: tiff?[kCGImagePropertyTIFFMake] as? String,
             model: tiff?[kCGImagePropertyTIFFModel] as? String,
             lensModel: exif?[kCGImagePropertyExifLensModel] as? String,
@@ -946,17 +1106,23 @@ final class ImagePipeline {
         return payload
     }
 
-    private func applyLeicaPreset(to ci: CIImage, preset: String, strength: Double, isLowLight: Bool) -> CIImage {
+    private func applyLeicaPreset(
+        to ci: CIImage,
+        preset: String,
+        strength: Double,
+        isLowLight: Bool = false,
+        metrics: LeicaSceneMetrics = LeicaSceneMetrics(),
+        zoomRatio: Float = 1.0,
+        isPreview: Bool = false
+    ) -> CIImage {
         let t = Float(max(0, min(1, strength)))
         func mix(_ v: Float) -> Float { 1.0 + (v - 1.0) * t }
         var out = ci
         switch preset {
         case "leica_authentic":
-            // Uses genuine leica.apk CV-Style 3D LUTs (cv_bixi_common / cv_bixi_night)
-            return applyAuthenticLeicaApkLook(to: ci, isVibrant: false, strength: strength, isLowLight: isLowLight)
+            return applyAuthenticLeicaApkLook(to: ci, isVibrant: false, strength: strength, isLowLight: isLowLight, metrics: metrics, zoomRatio: zoomRatio, isPreview: isPreview)
         case "leica_vibrant":
-            // Uses genuine leica.apk Vibrant 3D LUTs (cv_bixi + n_vib_p + n_tone_p)
-            return applyAuthenticLeicaApkLook(to: ci, isVibrant: true, strength: strength, isLowLight: isLowLight)
+            return applyAuthenticLeicaApkLook(to: ci, isVibrant: true, strength: strength, isLowLight: isLowLight, metrics: metrics, zoomRatio: zoomRatio, isPreview: isPreview)
         case "leica_sepia":
             let sep = CIFilter.sepiaTone()
             sep.inputImage = out; sep.intensity = 0.78 * t

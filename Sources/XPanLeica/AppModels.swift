@@ -461,6 +461,7 @@ struct SavedPreset: Identifiable, Hashable, Codable {
 
 struct ExifMetadata {
     var rawProperties: [CFString: Any] = [:]
+    var hdrGainmapAuxiliary: [AnyHashable: Any]? = nil
     var make: String?
     var model: String?
     var lensModel: String?
@@ -542,7 +543,10 @@ struct RenderParams: Equatable {
     var filterKey: String = "original"
     var filterStrength: Double = 1.0
     var leicaStyle: LeicaGlobalStyle = .off
+    var authenticLighting: Bool = false
     var sceneTier: SceneTier = .daylight
+    var exposureSec: Double = 1.0 / 120.0
+    var zoomRatio: Float = 1.0
     var palette: PaletteSelection = PaletteSelection()
     var adjust: ColorAdjust = ColorAdjust()
     var body: CaptureBody = .photo43
@@ -560,11 +564,21 @@ struct RenderParams: Equatable {
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
+    static let defaultTop5Favorites: [String] = [
+        "leica_m9_neural",
+        "leica_authentic",
+        "leica_m3_monopan",
+        "cl_kodak_5207",
+        "cl_fuji_nc"
+    ]
+
     @Published var hasCompletedIntro: Bool { didSet { UserDefaults.standard.set(hasCompletedIntro, forKey: "intro_done") } }
     @Published var body: CaptureBody { didSet { UserDefaults.standard.set(body.rawValue, forKey: "cam_body") } }
     @Published var filterKey: String { didSet { UserDefaults.standard.set(filterKey, forKey: "filter_key") } }
     @Published var filterStrength: Double { didSet { UserDefaults.standard.set(filterStrength, forKey: "filter_str") } }
     @Published var leicaStyle: LeicaGlobalStyle { didSet { UserDefaults.standard.set(leicaStyle.rawValue, forKey: "leica_style") } }
+    @Published var authenticLighting: Bool { didSet { UserDefaults.standard.set(authenticLighting, forKey: "authentic_lighting") } }
+    @Published var pinnedFavorites: [String] { didSet { UserDefaults.standard.set(pinnedFavorites, forKey: "pinned_top5_v15") } }
     @Published var frameStyle: FrameStyle { didSet { UserDefaults.standard.set(frameStyle.rawValue, forKey: "frame_style") } }
     @Published var autoFrame: Bool { didSet { UserDefaults.standard.set(autoFrame, forKey: "auto_frame") } }
     @Published var showLunaLogo: Bool { didSet { UserDefaults.standard.set(showLunaLogo, forKey: "show_luna_logo") } }
@@ -597,6 +611,12 @@ final class AppSettings: ObservableObject {
         self.filterKey = d.string(forKey: "filter_key") ?? "original"
         self.filterStrength = d.object(forKey: "filter_str") as? Double ?? 1.0
         self.leicaStyle = LeicaGlobalStyle(rawValue: d.integer(forKey: "leica_style")) ?? .off
+        self.authenticLighting = d.object(forKey: "authentic_lighting") as? Bool ?? false
+        if let savedFavs = d.stringArray(forKey: "pinned_top5_v15"), !savedFavs.isEmpty {
+            self.pinnedFavorites = Array(savedFavs.prefix(5))
+        } else {
+            self.pinnedFavorites = Self.defaultTop5Favorites
+        }
         self.frameStyle = FrameStyle(rawValue: d.integer(forKey: "frame_style")) ?? .leicaClassicWhite
         self.autoFrame = d.bool(forKey: "auto_frame")
         self.showLunaLogo = d.object(forKey: "show_luna_logo_v2") as? Bool ?? false
@@ -639,6 +659,25 @@ final class AppSettings: ObservableObject {
     func cycleLongExpMode() {
         let next = (longExpMode.rawValue + 1) % LongExposureMode.allCases.count
         longExpMode = LongExposureMode(rawValue: next) ?? .auto
+    }
+
+    func isPinnedFavorite(_ key: String) -> Bool {
+        pinnedFavorites.contains(key)
+    }
+
+    /// Toggles a look in the always-accessible Top 5 strip (LRU eviction keeps at most 5 favorites).
+    func togglePinFavorite(_ key: String) {
+        guard key != "original" else { return }
+        if let idx = pinnedFavorites.firstIndex(of: key) {
+            pinnedFavorites.remove(at: idx)
+        } else {
+            var updated = pinnedFavorites
+            if updated.count >= 5 {
+                updated.removeLast()
+            }
+            updated.insert(key, at: 0)
+            pinnedFavorites = updated
+        }
     }
 }
 
