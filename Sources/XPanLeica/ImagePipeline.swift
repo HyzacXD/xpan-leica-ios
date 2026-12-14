@@ -909,9 +909,16 @@ final class ImagePipeline {
         return UIImage(cgImage: cg)
     }
 
-    // MARK: - Save to Photos Library (EXIF & Optional DNG Preserved)
+    // MARK: - Save to Photos Library (EXIF, Gainmap & Bulletproof DNG Support)
 
-    func saveToPhotos(image: UIImage, exif: ExifMetadata, filterName: String, rawDngData: Data? = nil) async throws -> Data {
+    func saveToPhotos(
+        image: UIImage,
+        exif: ExifMetadata,
+        filterName: String,
+        rawDngData: Data? = nil,
+        allowGainmap: Bool = false,
+        canPairRaw: Bool = false
+    ) async throws -> Data {
         guard let cg = image.cgImage else {
             throw NSError(domain: "XPanLeica", code: 10, userInfo: [NSLocalizedDescriptionKey: "Invalid image"])
         }
@@ -929,7 +936,8 @@ final class ImagePipeline {
         meta[kCGImagePropertyTIFFDictionary] = tiff
 
         CGImageDestinationAddImage(dest, cg, meta as CFDictionary)
-        if let gainmapAux = exif.hdrGainmapAuxiliary {
+        // Only attach the original HDR gainmap when dimensions/aspect match the uncropped ISP frame
+        if allowGainmap, let gainmapAux = exif.hdrGainmapAuxiliary {
             CGImageDestinationAddAuxiliaryDataInfo(dest, kCGImageAuxiliaryDataTypeHDRGainMap, gainmapAux as CFDictionary)
         }
         guard CGImageDestinationFinalize(dest) else {
@@ -942,17 +950,73 @@ final class ImagePipeline {
             throw NSError(domain: "XPanLeica", code: 13, userInfo: [NSLocalizedDescriptionKey: "Photos library permission denied"])
         }
 
-        try await PHPhotoLibrary.shared().performChanges {
-            let req = PHAssetCreationRequest.forAsset()
-            let opts = PHAssetResourceCreationOptions()
-            opts.uniformTypeIdentifier = UTType.jpeg.identifier
-            req.addResource(with: .photo, data: jpegData, options: opts)
-            if let dng = rawDngData {
-                let rawOpts = PHAssetResourceCreationOptions()
-                rawOpts.uniformTypeIdentifier = "com.adobe.raw-image"
-                req.addResource(with: .alternatePhoto, data: dng, options: rawOpts)
+        let fileStamp = UUID().uuidString.prefix(8)
+
+        guard let dng = rawDngData, !dng.isEmpty else {
+            try await PHPhotoLibrary.shared().performChanges {
+                let req = PHAssetCreationRequest.forAsset()
+                let opts = PHAssetResourceCreationOptions()
+                opts.uniformTypeIdentifier = UTType.jpeg.identifier
+                opts.originalFilename = "XPAN_\(fileStamp).jpg"
+                req.addResource(with: .photo, data: jpegData, options: opts)
+            }
+            return jpegData
+        }
+
+        // Apple PhotoKit requires RAW DNG resources to be supplied via a .dng fileURL (passing raw Data to .alternatePhoto
+        // throws PHPhotosErrorDomain 3300/3302!). Also avoid pairing when XPan crop or a frame changed dimensions.
+        let tempDir = FileManager.default.temporaryDirectory
+        let tempDngURL = tempDir.appendingPathComponent("XPAN_\(UUID().uuidString).dng")
+        defer {
+            try? FileManager.default.removeItem(at: tempDngURL)
+        }
+
+        if canPairRaw {
+            do {
+                try dng.write(to: tempDngURL, options: .atomic)
+                try await PHPhotoLibrary.shared().performChanges {
+                    let req = PHAssetCreationRequest.forAsset()
+                    let jpgOpts = PHAssetResourceCreationOptions()
+                    jpgOpts.uniformTypeIdentifier = UTType.jpeg.identifier
+                    jpgOpts.originalFilename = "XPAN_\(fileStamp).jpg"
+                    req.addResource(with: .photo, data: jpegData, options: jpgOpts)
+
+                    let rawOpts = PHAssetResourceCreationOptions()
+                    rawOpts.uniformTypeIdentifier = "com.adobe.raw-image"
+                    rawOpts.originalFilename = "XPAN_\(fileStamp).dng"
+                    rawOpts.shouldMoveFile = true
+                    req.addResource(with: .alternatePhoto, fileURL: tempDngURL, options: rawOpts)
+                }
+                return jpegData
+            } catch {
+                // Paired RAW+JPEG rejected by assetsd (e.g. dimension/metadata mismatch) -> fall back to separate JPEG + DNG assets.
+                try? FileManager.default.removeItem(at: tempDngURL)
             }
         }
+
+        // Guaranteed dual-asset save: developed JPEG first, then untouched DNG as a standalone RAW asset via fileURL.
+        try await PHPhotoLibrary.shared().performChanges {
+            let req = PHAssetCreationRequest.forAsset()
+            let jpgOpts = PHAssetResourceCreationOptions()
+            jpgOpts.uniformTypeIdentifier = UTType.jpeg.identifier
+            jpgOpts.originalFilename = "XPAN_\(fileStamp).jpg"
+            req.addResource(with: .photo, data: jpegData, options: jpgOpts)
+        }
+
+        do {
+            try dng.write(to: tempDngURL, options: .atomic)
+            try await PHPhotoLibrary.shared().performChanges {
+                let req = PHAssetCreationRequest.forAsset()
+                let rawOpts = PHAssetResourceCreationOptions()
+                rawOpts.uniformTypeIdentifier = "com.adobe.raw-image"
+                rawOpts.originalFilename = "XPAN_\(fileStamp).dng"
+                rawOpts.shouldMoveFile = true
+                req.addResource(with: .photo, fileURL: tempDngURL, options: rawOpts)
+            }
+        } catch {
+            // JPEG is already safely saved; ignore rare standalone DNG rejections rather than failing the capture.
+        }
+
         return jpegData
     }
 

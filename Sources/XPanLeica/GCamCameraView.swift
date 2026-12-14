@@ -51,8 +51,11 @@ struct GCamCameraView: View {
     @State private var selfTimerRunning = false
     @State private var selfTimerObj: Timer?
 
-    // Toast alert
+    // Toast alert & shutter hold-to-burst state
     @State private var toastText: String? = nil
+    @State private var shutterPressed: Bool = false
+    @State private var burstArmWork: DispatchWorkItem? = nil
+    @State private var burstTriggeredThisPress: Bool = false
 
     private var activeFilterEntry: FilterEntry {
         catalog.byKey(settings.filterKey)
@@ -418,11 +421,12 @@ struct GCamCameraView: View {
     private var statusBadgeStrip: some View {
         VStack(spacing: 6) {
             HStack(spacing: 7) {
-                // Processing LED
+                // Processing LED (Red = exposing, Amber = background queue draining, Green = ready)
+                let ledColor: Color = camera.isCapturing ? .red : (camera.processingQueueCount > 0 ? XPanTheme.amber : Color.green.opacity(0.75))
                 Circle()
-                    .fill(camera.isCapturing ? Color.red : Color.green.opacity(0.75))
+                    .fill(ledColor)
                     .frame(width: 8, height: 8)
-                    .shadow(color: camera.isCapturing ? .red : .green, radius: 4)
+                    .shadow(color: ledColor, radius: 4)
                     .padding(.leading, 14)
 
                 // Interactive Capture Engine Pill (cycles Hardware ISP -> RAW 1x HDR+ -> Process Zero)
@@ -449,6 +453,25 @@ struct GCamCameraView: View {
                     .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
+
+                // Live Background Processing Queue Pill (visible while photos are developing/saving in background)
+                if camera.processingQueueCount > 0 && !camera.isCapturing {
+                    HStack(spacing: 5) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: XPanTheme.amber))
+                            .scaleEffect(0.62)
+                            .frame(width: 11, height: 11)
+                        Text(camera.processingQueueCount == 1 ? "SAVING" : "QUEUE · \(camera.processingQueueCount)")
+                            .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                            .foregroundColor(XPanTheme.amber)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.black.opacity(0.72))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(XPanTheme.amber.opacity(0.45), lineWidth: 0.8))
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
 
                 // AE/AF LOCK Interactive Unlock Pill (tapping resumes AF-C immediately)
                 if camera.isAeAfLocked {
@@ -948,9 +971,33 @@ struct GCamCameraView: View {
                             Text("\(Int(camera.captureProgress * 100))%")
                                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                                 .foregroundColor(XPanTheme.orange)
+                        } else if camera.processingQueueCount > 0 {
+                            Circle()
+                                .fill(Color.black.opacity(0.38))
+                                .frame(width: 52, height: 52)
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: XPanTheme.amber))
+                                .scaleEffect(0.82)
                         }
                     }
-                    .overlay(Circle().stroke(Color.white.opacity(0.80), lineWidth: 2))
+                    .overlay(
+                        Circle().stroke(
+                            camera.processingQueueCount > 0 ? XPanTheme.amber : Color.white.opacity(0.80),
+                            lineWidth: camera.processingQueueCount > 0 ? 2.4 : 2
+                        )
+                    )
+                    .overlay(alignment: .topTrailing) {
+                        if camera.processingQueueCount > 0 {
+                            Text("\(camera.processingQueueCount)")
+                                .font(.system(size: 10, weight: .black, design: .monospaced))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(XPanTheme.amber)
+                                .clipShape(Capsule())
+                                .offset(x: 5, y: -4)
+                        }
+                    }
                     .scaleEffect(thumbScale)
                 }
                 .frame(width: w * 0.28)
@@ -1054,41 +1101,80 @@ struct GCamCameraView: View {
 
     private var shutterOrbButton: some View {
         let isStopAction = camera.isCapturing && (activeMode == .night || activeMode == .longExp || activeMode == .panorama)
-        return Button {
-            camera.triggerCapture(mode: activeMode)
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(Color.white.opacity(0.14))
-                    .frame(width: 76, height: 76)
-                    .overlay(Circle().stroke(Color.white.opacity(0.32), lineWidth: 2))
+        let supportsBurst = (activeMode == .normal || activeMode == .fast) && !camera.isCapturing
+        return ZStack {
+            Circle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 76, height: 76)
+                .overlay(
+                    Circle().stroke(
+                        camera.isBurstCapturing ? XPanTheme.amber : Color.white.opacity(0.32),
+                        lineWidth: camera.isBurstCapturing ? 2.8 : 2
+                    )
+                )
 
-                if isStopAction {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(XPanTheme.introRed)
-                        .frame(width: 28, height: 28)
-                } else {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    Color(red: 1.0, green: 0.690, blue: 0.290),
-                                    Color(red: 0.976, green: 0.541, blue: 0.106),
-                                    Color(red: 0.918, green: 0.416, blue: 0.024)
-                                ],
-                                center: UnitPoint(x: 0.35, y: 0.28),
-                                startRadius: 4,
-                                endRadius: 34
-                            )
+            if isStopAction {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(XPanTheme.introRed)
+                    .frame(width: 28, height: 28)
+            } else {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color(red: 1.0, green: 0.690, blue: 0.290),
+                                Color(red: 0.976, green: 0.541, blue: 0.106),
+                                Color(red: 0.918, green: 0.416, blue: 0.024)
+                            ],
+                            center: UnitPoint(x: 0.35, y: 0.28),
+                            startRadius: 4,
+                            endRadius: 34
                         )
-                        .frame(width: 62, height: 62)
-                        .shadow(color: XPanTheme.orange.opacity(0.50), radius: 10, y: 2)
+                    )
+                    .frame(width: 62, height: 62)
+                    .shadow(color: XPanTheme.orange.opacity(0.50), radius: 10, y: 2)
+
+                if camera.isBurstCapturing && camera.burstShotCount > 0 {
+                    Text("\(camera.burstShotCount)")
+                        .font(.system(size: 20, weight: .black, design: .monospaced))
+                        .foregroundColor(.black.opacity(0.88))
                 }
             }
-            .scaleEffect(camera.isCapturing && !isStopAction ? 0.88 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: camera.isCapturing)
         }
-        .buttonStyle(.plain)
+        .scaleEffect((shutterPressed || (camera.isCapturing && !isStopAction)) ? 0.88 : 1.0)
+        .animation(.easeOut(duration: 0.11), value: shutterPressed)
+        .animation(.easeOut(duration: 0.12), value: camera.isCapturing)
+        .contentShape(Circle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !shutterPressed else { return }
+                    shutterPressed = true
+                    burstTriggeredThisPress = false
+                    burstArmWork?.cancel()
+                    if supportsBurst {
+                        let work = DispatchWorkItem {
+                            if shutterPressed {
+                                burstTriggeredThisPress = true
+                                camera.startBurstCapture(mode: activeMode)
+                            }
+                        }
+                        burstArmWork = work
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
+                    }
+                }
+                .onEnded { _ in
+                    burstArmWork?.cancel()
+                    burstArmWork = nil
+                    shutterPressed = false
+                    if burstTriggeredThisPress {
+                        burstTriggeredThisPress = false
+                        camera.stopBurstCapture()
+                    } else {
+                        camera.triggerCapture(mode: activeMode)
+                    }
+                }
+        )
     }
 
     private func modeTabButton(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {

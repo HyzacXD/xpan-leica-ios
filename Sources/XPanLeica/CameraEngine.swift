@@ -223,6 +223,9 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
     @Published var isCapturing = false
     @Published var captureProgress: Double = 0.0
     @Published var captureStageLabel: String = ""
+    @Published var processingQueueCount: Int = 0
+    @Published var isBurstCapturing: Bool = false
+    @Published var burstShotCount: Int = 0
     @Published var lastSavedThumbnail: UIImage?
     @Published var lastCapturedFull: UIImage?
     @Published var lastCapturedExif: ExifMetadata = ExifMetadata()
@@ -284,12 +287,63 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
     private var subjectChangeObserver: NSObjectProtocol?
     private var tapFocusResumeWork: DispatchWorkItem?
 
+    private struct PendingPhotoCapture {
+        let continuation: CheckedContinuation<(UIImage, ExifMetadata, Data?), Error>
+        var rawData: Data?
+        var jpegData: Data?
+    }
+
+    private enum QueuedPhotoJob {
+        case single(
+            image: UIImage,
+            exif: ExifMetadata,
+            rawDng: Data?,
+            params: RenderParams,
+            algo: NormalAlgo,
+            mode: CaptureMode,
+            sceneTier: SceneTier,
+            isoFallback: Float,
+            keepOriginal: Bool,
+            saveRawDng: Bool,
+            useFilmDevelop: Bool,
+            captureStartTime: CFAbsoluteTime
+        )
+        case multiFrame(
+            jpegs: [UIImage],
+            rawDngs: [Data],
+            firstExif: ExifMetadata,
+            firstDng: Data?,
+            params: RenderParams,
+            mode: CaptureMode,
+            sceneTier: SceneTier,
+            isoFallback: Float,
+            upscaleFactor: CGFloat,
+            requestedCount: Int
+        )
+        case nightStack(
+            frames: [CIImage],
+            highlightAnchor: CIImage?,
+            exif: ExifMetadata,
+            params: RenderParams,
+            dimW: Int,
+            dimH: Int,
+            isTripod: Bool
+        )
+    }
+
     private var latestPreviewCI: CIImage?
     private let latestPreviewLock = NSLock()
     private var lastTelemetryTime: CFAbsoluteTime = 0
-    private var photoContinuation: CheckedContinuation<(UIImage, ExifMetadata, Data?), Error>?
-    private var pendingRawData: Data?
-    private var pendingJpegData: Data?
+
+    private let captureMapLock = NSLock()
+    private var pendingCaptures: [Int64: PendingPhotoCapture] = [:]
+    private var inFlightSingleCaptures: Int = 0
+
+    private let jobQueueLock = NSLock()
+    private var queuedJobs: [QueuedPhotoJob] = []
+    private var isProcessingWorkerActive: Bool = false
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var burstTask: Task<Void, Never>?
 
     // Streaming accumulators
     private var nightAccumulator: LunaNightAccumulator?
@@ -1013,66 +1067,563 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
         return lines.joined(separator: "\n")
     }
 
-    // MARK: - Main Capture Dispatcher
+    // MARK: - Main Capture Dispatcher & Hold-to-Burst
 
     func triggerCapture(mode: CaptureMode) {
         if nightActive { finishNightCapture(); return }
         if longExpActive { finishLongExposure(); return }
         if panoActive { finishPanorama(); return }
-        guard !isCapturing else { return }
 
         switch mode {
+        case .fast:
+            captureSingle(fastMode: true, mode: .fast, isBurst: false)
+        case .liveArt:
+            captureSingle(fastMode: false, mode: .liveArt, isBurst: false)
+        case .normal:
+            captureSingle(fastMode: false, mode: .normal, isBurst: false)
         case .night:
+            guard !isCapturing && currentInFlightSingles() == 0 else { return }
             startNightCapture()
         case .longExp:
+            guard !isCapturing && currentInFlightSingles() == 0 else { return }
             startLongExposure()
         case .panorama:
+            guard !isCapturing && currentInFlightSingles() == 0 else { return }
             startPanorama()
         case .doubleExp:
+            guard !isCapturing && currentInFlightSingles() == 0 else { return }
             captureDoubleExposureStep()
         case .hq:
+            guard !isCapturing && currentInFlightSingles() == 0 else { return }
             captureMultiFrame(count: renderParams.body.isXPan ? 5 : 4, mode: .hq)
         case .hqRaw:
+            guard !isCapturing && currentInFlightSingles() == 0 else { return }
             captureMultiFrame(count: 3, mode: .hqRaw)
         case .up:
+            guard !isCapturing && currentInFlightSingles() == 0 else { return }
             // Native 48MP Pro sensors fuse 4 aligned full-res frames; 12MP sensors run 5-frame 1.8x shift-and-add super-res!
             captureMultiFrame(count: activeMaxPhotoMP >= 40 ? 4 : 5, mode: .up)
-        case .fast:
-            captureSingle(fastMode: true, mode: .fast)
-        case .liveArt:
-            captureSingle(fastMode: false, mode: .liveArt)
-        case .normal:
-            captureSingle(fastMode: false, mode: .normal)
         }
     }
 
-    // MARK: - Single / Fast / NormalAlgo Capture (Hardware ISP · RAW 1x HDR+ · Process Zero)
+    func startBurstCapture(mode: CaptureMode) {
+        guard mode == .normal || mode == .fast else {
+            triggerCapture(mode: mode)
+            return
+        }
+        guard !isCapturing else { return }
+        stopBurstCapture()
 
-    private func captureSingle(fastMode: Bool, mode: CaptureMode) {
-        let params = renderParams
-        let algo: NormalAlgo = fastMode ? .hardwareIsp : AppSettings.shared.normalAlgo
-        let useFilmDevelop = !fastMode && AppSettings.shared.captureFX == .filmDevelop
-        let isX2D = !params.body.isXPan
-        let rawSnap = snapshotPreviewUIImage()
-
-        // Decide RAW capture flags based on NormalAlgo + Save RAW toggle
-        let needRawForAlgo = (algo == .rawHdr || algo == .processZero)
-        let wantRaw = needRawForAlgo || AppSettings.shared.saveRawDng
-        let preferBayerOnly = (algo == .processZero)
-
-        let stageText: String = {
-            if fastMode { return "Fast Capture" }
-            switch algo {
-            case .hardwareIsp: return "Hardware ISP"
-            case .rawHdr: return "CIRAWFilter · 16-bit HDR+"
-            case .processZero: return "Process Zero · Pure RAW"
-            }
-        }()
+        let algo: NormalAlgo = (mode == .fast) ? .hardwareIsp : AppSettings.shared.normalAlgo
+        let wantsRaw = (algo == .rawHdr || algo == .processZero || AppSettings.shared.saveRawDng)
+        let intervalNs: UInt64 = wantsRaw ? 420_000_000 : 280_000_000
 
         DispatchQueue.main.async {
-            self.isCapturing = true
-            self.captureProgress = 0.15
-            self.captureStageLabel = stageText
+            self.isBurstCapturing = true
+            self.burstShotCount = 0
+        }
+
+        burstTask = Task { [weak self] in
+            guard let self = self else { return }
+            var fired = 0
+            while !Task.isCancelled {
+                let queued = self.totalPendingCount()
+                let maxDepth = wantsRaw ? 8 : 14
+                if queued >= maxDepth || self.isCapturing {
+                    break
+                }
+                fired += 1
+                let countSnapshot = fired
+                await MainActor.run {
+                    self.burstShotCount = countSnapshot
+                }
+                self.captureSingle(fastMode: mode == .fast, mode: mode, isBurst: true)
+                try? await Task.sleep(nanoseconds: intervalNs)
+            }
+            await MainActor.run {
+                self.isBurstCapturing = false
+            }
+        }
+    }
+
+    func stopBurstCapture() {
+        burstTask?.cancel()
+        burstTask = nil
+        DispatchQueue.main.async {
+            self.isBurstCapturing = false
+            self.burstShotCount = 0
+        }
+    }
+
+    private func currentInFlightSingles() -> Int {
+        captureMapLock.lock()
+        defer { captureMapLock.unlock() }
+        return inFlightSingleCaptures
+    }
+
+    private func totalPendingCount() -> Int {
+        captureMapLock.lock()
+        let inFlight = inFlightSingleCaptures
+        captureMapLock.unlock()
+        jobQueueLock.lock()
+        let queued = queuedJobs.count + (isProcessingWorkerActive ? 1 : 0)
+        jobQueueLock.unlock()
+        return inFlight + queued
+    }
+
+    private func refreshQueueCountUI() {
+        captureMapLock.lock()
+        let inFlight = inFlightSingleCaptures
+        captureMapLock.unlock()
+        jobQueueLock.lock()
+        let queued = queuedJobs.count + (isProcessingWorkerActive ? 1 : 0)
+        jobQueueLock.unlock()
+        let total = inFlight + queued
+        DispatchQueue.main.async {
+            self.processingQueueCount = total
+        }
+    }
+
+    private func enqueueProcessingJob(_ job: QueuedPhotoJob) {
+        var shouldStartWorker = false
+        jobQueueLock.lock()
+        queuedJobs.append(job)
+        if !isProcessingWorkerActive {
+            isProcessingWorkerActive = true
+            shouldStartWorker = true
+        }
+        jobQueueLock.unlock()
+
+        refreshQueueCountUI()
+
+        if shouldStartWorker {
+            beginQueueBackgroundTask()
+            Task.detached(priority: .userInitiated) { [weak self] in
+                await self?.runProcessingQueueLoop()
+            }
+        }
+    }
+
+    private func beginQueueBackgroundTask() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.backgroundTaskID == .invalid else { return }
+            self.backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "XPanLeicaPhotoQueue") { [weak self] in
+                guard let self = self else { return }
+                if self.backgroundTaskID != .invalid {
+                    UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
+                    self.backgroundTaskID = .invalid
+                }
+            }
+        }
+    }
+
+    private func endQueueBackgroundTask() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.backgroundTaskID != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
+            self.backgroundTaskID = .invalid
+        }
+    }
+
+    private func popNextProcessingJob() -> QueuedPhotoJob? {
+        jobQueueLock.withLock {
+            if queuedJobs.isEmpty {
+                isProcessingWorkerActive = false
+                return nil
+            }
+            return queuedJobs.removeFirst()
+        }
+    }
+
+    private func decrementInFlightSingles() {
+        captureMapLock.withLock {
+            inFlightSingleCaptures = max(0, inFlightSingleCaptures - 1)
+        }
+        refreshQueueCountUI()
+    }
+
+    private func runProcessingQueueLoop() async {
+        while true {
+            guard let job = popNextProcessingJob() else {
+                refreshQueueCountUI()
+                endQueueBackgroundTask()
+                return
+            }
+
+            refreshQueueCountUI()
+
+            switch job {
+            case let .single(img, exif, dng, params, algo, mode, tier, isoFallback, keepOriginal, saveRawDng, useFilmDevelop, start):
+                await processSingleJob(
+                    img: img,
+                    exif: exif,
+                    dng: dng,
+                    params: params,
+                    algo: algo,
+                    mode: mode,
+                    sceneTier: tier,
+                    isoFallback: isoFallback,
+                    keepOriginal: keepOriginal,
+                    saveRawDng: saveRawDng,
+                    useFilmDevelop: useFilmDevelop,
+                    captureStartTime: start
+                )
+            case let .multiFrame(jpegs, rawDngs, firstExif, firstDng, params, mode, tier, isoFallback, upscaleFactor, requestedCount):
+                await processMultiFrameJob(
+                    capturedJpegs: jpegs,
+                    capturedRaws: rawDngs,
+                    capturedExif: firstExif,
+                    firstDng: firstDng,
+                    params: params,
+                    mode: mode,
+                    sceneTier: tier,
+                    currentISOVal: isoFallback,
+                    upscaleFactor: upscaleFactor,
+                    count: requestedCount
+                )
+            case let .nightStack(frames, hiFrame, exifFinal, params, dimW, dimH, isTripod):
+                await processNightStackJob(
+                    framesToMerge: frames,
+                    hiFrame: hiFrame,
+                    exifFinal: exifFinal,
+                    params: params,
+                    dimW: dimW,
+                    dimH: dimH,
+                    isTripod: isTripod
+                )
+            }
+        }
+    }
+
+    private func processSingleJob(
+        img: UIImage,
+        exif: ExifMetadata,
+        dng: Data?,
+        params: RenderParams,
+        algo: NormalAlgo,
+        mode: CaptureMode,
+        sceneTier: SceneTier,
+        isoFallback: Float,
+        keepOriginal: Bool,
+        saveRawDng: Bool,
+        useFilmDevelop: Bool,
+        captureStartTime: CFAbsoluteTime
+    ) async {
+        let needRawForAlgo = (algo == .rawHdr || algo == .processZero)
+        do {
+            let processed: (UIImage?, Bool) = autoreleasepool {
+                var p = params
+                p.sceneTier = sceneTier
+                p.lunaBadgeText = "LUNA.\(mode.lunaBadgeSuffix)"
+
+                // True 16-bit linear CIRAWFilter path for RAW 1x HDR+ and Process Zero!
+                if needRawForAlgo, let rawData = dng {
+                    let rawStyle: RawDevelopmentStyle = (algo == .processZero) ? .processZero : .rawHdr
+                    if let developedCI = ImagePipeline.shared.developRawDng(
+                        data: rawData,
+                        style: rawStyle,
+                        iso: Float(exif.iso ?? Int(isoFallback))
+                    ) {
+                        let rendered = ImagePipeline.shared.renderFullCI(
+                            ciImage: developedCI,
+                            params: p,
+                            exif: exif,
+                            applyCrop: true,
+                            applyFrame: p.autoFrame
+                        )
+                        return (rendered, true)
+                    }
+                }
+
+                // Hardware ISP path (clean Apple Photonic Engine / Deep Fusion + Leica/LUT grading, zero redundant NR!)
+                let rendered = ImagePipeline.shared.renderFull(
+                    image: img,
+                    params: p,
+                    exif: exif,
+                    applyCrop: true,
+                    applyFrame: p.autoFrame
+                )
+                return (rendered, false)
+            }
+
+            let usedRawPipeline = processed.1
+            guard let finalImg = processed.0 else {
+                throw NSError(domain: "XPanLeica", code: 20, userInfo: [NSLocalizedDescriptionKey: "Render failed"])
+            }
+
+            if needRawForAlgo && !usedRawPipeline {
+                await MainActor.run {
+                    self.lastErrorToast = "\(algo.label): Lens does not expose RAW — used Hardware ISP"
+                }
+            }
+
+            if keepOriginal {
+                _ = try? await ImagePipeline.shared.saveToPhotos(
+                    image: img,
+                    exif: exif,
+                    filterName: "Original",
+                    allowGainmap: true
+                )
+            }
+
+            let entry = LutCatalog.shared.byKey(params.filterKey)
+            let saveTag = usedRawPipeline ? "\(entry.name) · \(algo.shortTag)" : entry.name
+            let attachDng: Data? = (saveRawDng || algo == .processZero) ? dng : nil
+            let canPair = !params.body.isXPan && !params.autoFrame
+            let allowGainmap = !params.body.isXPan && !params.autoFrame && !usedRawPipeline
+
+            _ = try await ImagePipeline.shared.saveToPhotos(
+                image: finalImg,
+                exif: exif,
+                filterName: saveTag,
+                rawDngData: attachDng,
+                allowGainmap: allowGainmap,
+                canPairRaw: canPair
+            )
+
+            // Only play the unhurried Film Develop reveal when no additional shots are waiting in the queue
+            let hasMoreQueued = (totalPendingCount() > 1)
+            if useFilmDevelop && !hasMoreQueued {
+                let elapsed = CFAbsoluteTimeGetCurrent() - captureStartTime
+                if elapsed < 0.65 {
+                    try? await Task.sleep(nanoseconds: UInt64((0.65 - elapsed) * 1_000_000_000))
+                }
+                if totalPendingCount() <= 1 {
+                    await MainActor.run { self.developPhase = 2 }
+                    try? await Task.sleep(nanoseconds: 140_000_000)
+                }
+                if totalPendingCount() <= 1 {
+                    await MainActor.run {
+                        self.frozenFrame = finalImg
+                        self.developPhase = 3
+                    }
+                    try? await Task.sleep(nanoseconds: 720_000_000)
+                }
+                if totalPendingCount() <= 1 {
+                    await MainActor.run { self.developPhase = 4 }
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                }
+            }
+
+            await MainActor.run {
+                self.lastSavedThumbnail = finalImg
+                self.lastCapturedFull = img
+                self.lastCapturedExif = exif
+                self.lastCapturedRawData = dng
+                if self.developPhase != 0 {
+                    self.developPhase = 0
+                    self.frozenFrame = nil
+                }
+            }
+        } catch {
+            await MainActor.run {
+                self.developPhase = 0
+                self.frozenFrame = nil
+                self.lastErrorToast = error.localizedDescription
+            }
+        }
+    }
+
+    private func processMultiFrameJob(
+        capturedJpegs: [UIImage],
+        capturedRaws: [Data],
+        capturedExif: ExifMetadata,
+        firstDng: Data?,
+        params: RenderParams,
+        mode: CaptureMode,
+        sceneTier: SceneTier,
+        currentISOVal: Float,
+        upscaleFactor: CGFloat,
+        count: Int
+    ) async {
+        let isRawMode = (mode == .hqRaw)
+        let isUltraPixel = (mode == .up)
+        do {
+            let result: (UIImage?, Int, Bool) = autoreleasepool {
+                var ciFrames: [CIImage] = []
+                var usedRealRaw = false
+
+                if isRawMode && !capturedRaws.isEmpty {
+                    for dng in capturedRaws {
+                        if let devCI = ImagePipeline.shared.developRawDng(data: dng, style: .rawHdr, iso: currentISOVal) {
+                            ciFrames.append(devCI)
+                        }
+                    }
+                    usedRealRaw = !ciFrames.isEmpty
+                }
+
+                if ciFrames.isEmpty {
+                    ciFrames = capturedJpegs.compactMap { CIImage(image: $0) }
+                }
+
+                guard let mergedResult = ImagePipeline.shared.mergeMultiFrameCI(
+                    ciFrames,
+                    upscaleFactor: upscaleFactor,
+                    iso: currentISOVal
+                ) else {
+                    return (nil, 0, usedRealRaw)
+                }
+
+                var p = params
+                p.sceneTier = sceneTier
+                p.lunaBadgeText = "LUNA.\(mode.lunaBadgeSuffix)"
+                let finalImg = ImagePipeline.shared.renderFullCI(
+                    ciImage: mergedResult.image,
+                    params: p,
+                    exif: capturedExif,
+                    applyCrop: true,
+                    applyFrame: p.autoFrame
+                )
+                return (finalImg, mergedResult.alignedCount, usedRealRaw)
+            }
+
+            guard let finalImg = result.0 else {
+                throw NSError(domain: "XPanLeica", code: 21, userInfo: [NSLocalizedDescriptionKey: "Multi-frame merge failed"])
+            }
+            let entry = LutCatalog.shared.byKey(params.filterKey)
+            let tagSuffix = isRawMode ? (result.2 ? "HQ RAW" : "HQ") : (isUltraPixel ? "UP" : "HQ")
+            let canPair = !params.body.isXPan && !params.autoFrame
+            _ = try await ImagePipeline.shared.saveToPhotos(
+                image: finalImg,
+                exif: capturedExif,
+                filterName: "\(entry.name) · \(tagSuffix)",
+                rawDngData: firstDng,
+                allowGainmap: false,
+                canPairRaw: canPair
+            )
+
+            let firstFrameCopy = capturedJpegs.first
+            let summaryToast: String = {
+                if isRawMode {
+                    return result.2
+                        ? "HQ RAW: Fused \(result.1) 16-bit DNG frames + saved DNG"
+                        : "Lens has no RAW — saved \(result.1)-frame aligned HQ"
+                } else if isUltraPixel {
+                    let mp = Int((finalImg.size.width * finalImg.size.height / 1_000_000.0).rounded())
+                    return "Ultra Pixel: \(result.1) frames aligned (\(mp)MP)"
+                } else {
+                    return "HQ: Fused \(result.1)/\(count) aligned frames"
+                }
+            }()
+
+            await MainActor.run {
+                self.lastSavedThumbnail = finalImg
+                self.lastCapturedFull = firstFrameCopy
+                self.lastCapturedExif = capturedExif
+                self.lastCapturedRawData = firstDng
+                self.lastErrorToast = summaryToast
+                AudioHapticsEngine.shared.hapticMedium()
+            }
+        } catch {
+            await MainActor.run {
+                self.lastErrorToast = error.localizedDescription
+            }
+        }
+    }
+
+    private func processNightStackJob(
+        framesToMerge: [CIImage],
+        hiFrame: CIImage?,
+        exifFinal: ExifMetadata,
+        params: RenderParams,
+        dimW: Int,
+        dimH: Int,
+        isTripod: Bool
+    ) async {
+        let finalResult: (UIImage?, Int) = autoreleasepool {
+            guard !framesToMerge.isEmpty else { return (nil, 0) }
+            let scored = framesToMerge.enumerated().map { (idx, ci) in
+                (idx, ci, LunaNightAccumulator.sharpnessScore(of: ci))
+            }
+            let sorted = scored.sorted { $0.2 > $1.2 }
+
+            let acc = LunaNightAccumulator(width: dimW, height: dimH)
+            for (_, ci, _) in sorted {
+                acc.addFrame(ci, isTripod: isTripod)
+            }
+            if let hi = hiFrame {
+                acc.mergeHighlightAnchor(hi, isTripod: isTripod)
+            }
+
+            guard let merged = acc.finalize() else { return (nil, 0) }
+            var p = params
+            p.sceneTier = .dark
+            p.lunaBadgeText = "LUNA. Night"
+            let rendered = ImagePipeline.shared.renderFull(
+                image: merged,
+                params: p,
+                exif: exifFinal,
+                applyCrop: false,
+                applyFrame: p.autoFrame
+            )
+            return (rendered, acc.frameCount)
+        }
+
+        if let img = finalResult.0 {
+            let entry = LutCatalog.shared.byKey(params.filterKey)
+            do {
+                _ = try await ImagePipeline.shared.saveToPhotos(
+                    image: img,
+                    exif: exifFinal,
+                    filterName: "\(entry.name) Night",
+                    allowGainmap: false
+                )
+                await MainActor.run {
+                    self.lastSavedThumbnail = img
+                    self.lastCapturedFull = img
+                    self.lastCapturedExif = exifFinal
+                    self.lastErrorToast = "Night Stack: \(finalResult.1) OIS stills aligned & fused"
+                    AudioHapticsEngine.shared.hapticHeavy()
+                }
+            } catch {
+                await MainActor.run {
+                    self.lastErrorToast = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    // MARK: - Single / Rapid / Burst Capture (Hardware ISP · RAW 1x HDR+ · Process Zero)
+
+    private func captureSingle(fastMode: Bool, mode: CaptureMode, isBurst: Bool) {
+        guard !isCapturing else { return }
+
+        let params = renderParams
+        let algo: NormalAlgo = fastMode ? .hardwareIsp : AppSettings.shared.normalAlgo
+        let keepOriginal = AppSettings.shared.keepOriginal
+        let saveRawDng = AppSettings.shared.saveRawDng
+        let needRawForAlgo = (algo == .rawHdr || algo == .processZero)
+        let wantRaw = needRawForAlgo || saveRawDng
+        let preferBayerOnly = (algo == .processZero)
+
+        // Memory safety cap so rapid bursts never exhaust iOS jetsam memory
+        let maxQueueDepth = wantRaw ? 8 : 14
+        if totalPendingCount() >= maxQueueDepth {
+            DispatchQueue.main.async {
+                self.lastErrorToast = "Processing queue full (\(maxQueueDepth)) — draining…"
+            }
+            return
+        }
+
+        captureMapLock.lock()
+        inFlightSingleCaptures += 1
+        let activeSingles = inFlightSingleCaptures
+        captureMapLock.unlock()
+        refreshQueueCountUI()
+
+        let useFilmDevelop = !fastMode && !isBurst && activeSingles == 1 && totalPendingCount() <= 1 && AppSettings.shared.captureFX == .filmDevelop
+        let isX2D = !params.body.isXPan
+        let rawSnap = useFilmDevelop ? snapshotPreviewUIImage() : nil
+        let capturedTier = sceneTier
+        let capturedISO = currentISO
+        let captureStart = CFAbsoluteTimeGetCurrent()
+
+        DispatchQueue.main.async {
+            // If user taps again while an earlier Film Develop card is on screen, dismiss it immediately
+            if !useFilmDevelop && self.developPhase != 0 {
+                self.developPhase = 0
+                self.frozenFrame = nil
+            }
             AudioHapticsEngine.shared.playShutter(isCurtain: !useFilmDevelop, isX2D: isX2D)
             if useFilmDevelop {
                 self.frozenFrame = rawSnap
@@ -1083,99 +1634,38 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
         }
 
         Task {
-            let start = CFAbsoluteTimeGetCurrent()
             do {
                 let (img, exif, dng) = try await captureStillPhoto(
                     wantRaw: wantRaw,
                     preferBayerOnly: preferBayerOnly,
-                    useMaxResolution: false
+                    useMaxResolution: false,
+                    preferSpeed: isBurst || fastMode
                 )
 
-                var usedRawPipeline = false
-                let processed = await Task.detached(priority: .userInitiated) { () -> (UIImage?, Bool) in
-                    var p = params
-                    p.sceneTier = self.sceneTier
-                    p.lunaBadgeText = "LUNA.\(mode.lunaBadgeSuffix)"
-
-                    // True 16-bit linear CIRAWFilter path for RAW 1x HDR+ and Process Zero!
-                    if needRawForAlgo, let rawData = dng {
-                        let rawStyle: RawDevelopmentStyle = (algo == .processZero) ? .processZero : .rawHdr
-                        if let developedCI = ImagePipeline.shared.developRawDng(
-                            data: rawData,
-                            style: rawStyle,
-                            iso: Float(exif.iso ?? Int(self.currentISO))
-                        ) {
-                            let rendered = ImagePipeline.shared.renderFullCI(
-                                ciImage: developedCI,
-                                params: p,
-                                exif: exif,
-                                applyCrop: true,
-                                applyFrame: p.autoFrame
-                            )
-                            return (rendered, true)
-                        }
-                    }
-
-                    // Hardware ISP path (clean Apple Photonic Engine / Deep Fusion + Leica/LUT grading, zero redundant NR!)
-                    let rendered = ImagePipeline.shared.renderFull(
+                // Hand off immediately to the serial background FIFO processing queue!
+                self.enqueueProcessingJob(
+                    .single(
                         image: img,
-                        params: p,
                         exif: exif,
-                        applyCrop: true,
-                        applyFrame: p.autoFrame
+                        rawDng: dng,
+                        params: params,
+                        algo: algo,
+                        mode: mode,
+                        sceneTier: capturedTier,
+                        isoFallback: capturedISO,
+                        keepOriginal: keepOriginal,
+                        saveRawDng: saveRawDng,
+                        useFilmDevelop: useFilmDevelop,
+                        captureStartTime: captureStart
                     )
-                    return (rendered, false)
-                }.value
+                )
 
-                usedRawPipeline = processed.1
-                guard let finalImg = processed.0 else { throw NSError(domain: "XPanLeica", code: 20) }
-
-                if needRawForAlgo && !usedRawPipeline {
-                    await MainActor.run {
-                        self.lastErrorToast = "\(algo.label): Lens does not expose RAW — used Hardware ISP"
-                    }
-                }
-
-                if AppSettings.shared.keepOriginal {
-                    _ = try? await ImagePipeline.shared.saveToPhotos(image: img, exif: exif, filterName: "Original")
-                }
-
-                let entry = LutCatalog.shared.byKey(params.filterKey)
-                let saveTag = usedRawPipeline ? "\(entry.name) · \(algo.shortTag)" : entry.name
-                let attachDng: Data? = (AppSettings.shared.saveRawDng || algo == .processZero) ? dng : nil
-                _ = try await ImagePipeline.shared.saveToPhotos(image: finalImg, exif: exif, filterName: saveTag, rawDngData: attachDng)
-
-                if useFilmDevelop {
-                    let elapsed = CFAbsoluteTimeGetCurrent() - start
-                    if elapsed < 0.85 {
-                        try? await Task.sleep(nanoseconds: UInt64((0.85 - elapsed) * 1_000_000_000))
-                    }
-                    await MainActor.run { self.developPhase = 2 }
-                    try? await Task.sleep(nanoseconds: 180_000_000)
-                    await MainActor.run {
-                        self.frozenFrame = finalImg
-                        self.developPhase = 3
-                    }
-                    try? await Task.sleep(nanoseconds: 950_000_000)
-                    await MainActor.run { self.developPhase = 4 }
-                    try? await Task.sleep(nanoseconds: 280_000_000)
-                }
-
-                await MainActor.run {
-                    self.lastSavedThumbnail = finalImg
-                    self.lastCapturedFull = img
-                    self.lastCapturedExif = exif
-                    self.lastCapturedRawData = dng
-                    self.developPhase = 0
-                    self.frozenFrame = nil
-                    self.isCapturing = false
-                    self.captureProgress = 1.0
-                }
+                self.decrementInFlightSingles()
             } catch {
+                self.decrementInFlightSingles()
                 await MainActor.run {
                     self.developPhase = 0
                     self.frozenFrame = nil
-                    self.isCapturing = false
                     self.lastErrorToast = error.localizedDescription
                 }
             }
@@ -1233,97 +1723,32 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                     }
                 }
 
-                let rawCount = rawDngFrames.count
-                await MainActor.run {
-                    if isRawMode && rawCount > 0 {
-                        self.captureStageLabel = "CIRAWFilter · Developing \(rawCount) DNGs"
-                    } else if isUltraPixel {
-                        self.captureStageLabel = "Vision · Sub-Pixel Super-Res"
-                    } else {
-                        self.captureStageLabel = "Vision · Aligning & Merging"
-                    }
-                    self.captureProgress = 0.58
-                }
-
                 let capturedJpegs = jpegFrames
                 let capturedRaws = rawDngFrames
                 let capturedExif = firstExif
                 let currentISOVal = Float(capturedExif.iso ?? Int(self.currentISO))
                 let tierVal = self.sceneTier
 
-                let result = await Task.detached(priority: .userInitiated) { () -> (UIImage?, Int, Bool) in
-                    var ciFrames: [CIImage] = []
-                    var usedRealRaw = false
-
-                    // HQ RAW: genuinely develop every captured DNG via 16-bit CIRAWFilter before Vision alignment & fusion!
-                    if isRawMode && !capturedRaws.isEmpty {
-                        for dng in capturedRaws {
-                            if let devCI = ImagePipeline.shared.developRawDng(data: dng, style: .rawHdr, iso: currentISOVal) {
-                                ciFrames.append(devCI)
-                            }
-                        }
-                        usedRealRaw = !ciFrames.isEmpty
-                    }
-
-                    // HQ / Ultra Pixel (or fallback if lens doesn't support RAW): use upright captured frames
-                    if ciFrames.isEmpty {
-                        ciFrames = capturedJpegs.compactMap { CIImage(image: $0) }
-                    }
-
-                    guard let mergedResult = ImagePipeline.shared.mergeMultiFrameCI(
-                        ciFrames,
+                // Sensor burst complete — release the viewfinder immediately & process/merge in the background FIFO queue!
+                self.enqueueProcessingJob(
+                    .multiFrame(
+                        jpegs: capturedJpegs,
+                        rawDngs: capturedRaws,
+                        firstExif: capturedExif,
+                        firstDng: firstDng,
+                        params: params,
+                        mode: mode,
+                        sceneTier: tierVal,
+                        isoFallback: currentISOVal,
                         upscaleFactor: upscaleFactor,
-                        iso: currentISOVal
-                    ) else {
-                        return (nil, 0, usedRealRaw)
-                    }
-
-                    var p = params
-                    p.sceneTier = tierVal
-                    p.lunaBadgeText = "LUNA.\(mode.lunaBadgeSuffix)"
-                    let finalImg = ImagePipeline.shared.renderFullCI(
-                        ciImage: mergedResult.image,
-                        params: p,
-                        exif: capturedExif,
-                        applyCrop: true,
-                        applyFrame: p.autoFrame
+                        requestedCount: count
                     )
-                    return (finalImg, mergedResult.alignedCount, usedRealRaw)
-                }.value
-
-                guard let finalImg = result.0 else { throw NSError(domain: "XPanLeica", code: 21) }
-                let entry = LutCatalog.shared.byKey(params.filterKey)
-                let tagSuffix = isRawMode ? (result.2 ? "HQ RAW" : "HQ") : (isUltraPixel ? "UP" : "HQ")
-                _ = try await ImagePipeline.shared.saveToPhotos(
-                    image: finalImg,
-                    exif: capturedExif,
-                    filterName: "\(entry.name) · \(tagSuffix)",
-                    rawDngData: firstDng
                 )
 
-                let firstFrameCopy = capturedJpegs.first
-                let summaryToast: String = {
-                    if isRawMode {
-                        return result.2
-                            ? "HQ RAW: Fused \(result.1) 16-bit DNG frames + saved DNG"
-                            : "Lens has no RAW — saved \(result.1)-frame aligned HQ"
-                    } else if isUltraPixel {
-                        let mp = Int((finalImg.size.width * finalImg.size.height / 1_000_000.0).rounded())
-                        return "Ultra Pixel: \(result.1) frames aligned (\(mp)MP)"
-                    } else {
-                        return "HQ: Fused \(result.1)/\(count) aligned frames"
-                    }
-                }()
-
                 await MainActor.run {
-                    self.lastSavedThumbnail = finalImg
-                    self.lastCapturedFull = firstFrameCopy
-                    self.lastCapturedExif = capturedExif
                     self.captureProgress = 1.0
                     self.frozenFrame = nil
                     self.isCapturing = false
-                    self.lastErrorToast = summaryToast
-                    AudioHapticsEngine.shared.hapticMedium()
                 }
             } catch {
                 await MainActor.run {
@@ -1418,57 +1843,25 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
             self.nightActive = false
             self.restoreAutoExposureAfterLongCapture()
 
-            await MainActor.run {
-                self.captureStageLabel = "NIGHT · Homography Align & Fuse"
-                self.captureProgress = 0.74
-                self.nightRemainingSec = 0
-            }
-
             let framesToMerge = stillFrames
             let hiFrame = highlightAnchor
             let exifFinal = capturedExif
 
-            let finalResult = await Task.detached(priority: .userInitiated) { () -> (UIImage?, Int) in
-                guard !framesToMerge.isEmpty else { return (nil, 0) }
-                // 1. Pick the SHARPEST still as the alignment anchor (beats shutter-press shake on frame 0!)
-                let scored = framesToMerge.enumerated().map { (idx, ci) in
-                    (idx, ci, LunaNightAccumulator.sharpnessScore(of: ci))
-                }
-                let sorted = scored.sorted { $0.2 > $1.2 }
-
-                let acc = LunaNightAccumulator(width: dim.w, height: dim.h)
-                for (_, ci, _) in sorted {
-                    acc.addFrame(ci, isTripod: isTripod)
-                }
-                if let hi = hiFrame {
-                    acc.mergeHighlightAnchor(hi, isTripod: isTripod)
-                }
-
-                guard let merged = acc.finalize() else { return (nil, 0) }
-                var p = params
-                p.sceneTier = .dark
-                p.lunaBadgeText = "LUNA. Night"
-                let rendered = ImagePipeline.shared.renderFull(
-                    image: merged,
-                    params: p,
-                    exif: exifFinal,
-                    applyCrop: false,
-                    applyFrame: p.autoFrame
+            // Exposure finished — release the camera right away & hand homography alignment/fusion to the background queue!
+            if !framesToMerge.isEmpty {
+                self.enqueueProcessingJob(
+                    .nightStack(
+                        frames: framesToMerge,
+                        highlightAnchor: hiFrame,
+                        exif: exifFinal,
+                        params: params,
+                        dimW: dim.w,
+                        dimH: dim.h,
+                        isTripod: isTripod
+                    )
                 )
-                return (rendered, acc.frameCount)
-            }.value
-
-            if let img = finalResult.0 {
-                let entry = LutCatalog.shared.byKey(params.filterKey)
-                _ = try? await ImagePipeline.shared.saveToPhotos(image: img, exif: exifFinal, filterName: "\(entry.name) Night")
-                await MainActor.run {
-                    self.lastSavedThumbnail = img
-                    self.lastCapturedFull = img
-                    self.lastCapturedExif = exifFinal
-                    self.lastErrorToast = "Night Stack: \(finalResult.1) OIS stills aligned & fused"
-                    AudioHapticsEngine.shared.hapticHeavy()
-                }
             }
+
             await MainActor.run {
                 self.frozenFrame = nil
                 self.isCapturing = false
@@ -1807,9 +2200,6 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                     cont.resume(throwing: NSError(domain: "XPanLeica", code: 30))
                     return
                 }
-                self.photoContinuation = cont
-                self.pendingRawData = nil
-                self.pendingJpegData = nil
 
                 let rawFormats = self.photoOutput.availableRawPhotoPixelFormatTypes
                 let devZoom = self.currentDevice?.videoZoomFactor ?? 1.0
@@ -1866,6 +2256,12 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                 } else {
                     settings.flashMode = .off
                 }
+
+                // Track each shot independently by uniqueID so rapid / burst captures never collide!
+                self.captureMapLock.lock()
+                self.pendingCaptures[settings.uniqueID] = PendingPhotoCapture(continuation: cont, rawData: nil, jpegData: nil)
+                self.captureMapLock.unlock()
+
                 self.photoOutput.capturePhoto(with: settings, delegate: self)
             }
         }
@@ -2001,33 +2397,45 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
     }
 }
 
-// MARK: - AVCapturePhotoCaptureDelegate
+// MARK: - AVCapturePhotoCaptureDelegate (Multi-Shot Keyed by uniqueID)
 
 extension CameraEngine: AVCapturePhotoCaptureDelegate {
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        let uid = photo.resolvedSettings.uniqueID
         if let err = error {
-            photoContinuation?.resume(throwing: err)
-            photoContinuation = nil
+            captureMapLock.lock()
+            let pending = pendingCaptures.removeValue(forKey: uid)
+            captureMapLock.unlock()
+            pending?.continuation.resume(throwing: err)
             return
         }
         guard let data = photo.fileDataRepresentation() else { return }
-        if photo.isRawPhoto {
-            pendingRawData = data
-        } else {
-            pendingJpegData = data
+        captureMapLock.lock()
+        if var entry = pendingCaptures[uid] {
+            if photo.isRawPhoto {
+                entry.rawData = data
+            } else {
+                entry.jpegData = data
+            }
+            pendingCaptures[uid] = entry
         }
+        captureMapLock.unlock()
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
-        guard let cont = photoContinuation else { return }
-        photoContinuation = nil
+        let uid = resolvedSettings.uniqueID
+        captureMapLock.lock()
+        let pending = pendingCaptures.removeValue(forKey: uid)
+        captureMapLock.unlock()
+        guard let entry = pending else { return }
+
         if let err = error {
-            cont.resume(throwing: err)
+            entry.continuation.resume(throwing: err)
             return
         }
-        guard let jpg = pendingJpegData,
+        guard let jpg = entry.jpegData,
               let ui = ImagePipeline.shared.decodeUpright(from: jpg, maxEdge: Int.max) else {
-            cont.resume(throwing: NSError(domain: "XPanLeica", code: 31, userInfo: [NSLocalizedDescriptionKey: "Failed to decode captured photo"]))
+            entry.continuation.resume(throwing: NSError(domain: "XPanLeica", code: 31, userInfo: [NSLocalizedDescriptionKey: "Failed to decode captured photo"]))
             return
         }
         var exif = ImagePipeline.shared.extractExif(from: jpg)
@@ -2035,6 +2443,6 @@ extension CameraEngine: AVCapturePhotoCaptureDelegate {
         if exif.iso == nil { exif.iso = Int(currentISO) }
         if exif.fNumber == nil { exif.fNumber = currentAperture }
         if exif.exposureTime == nil { exif.exposureTime = currentShutterSec }
-        cont.resume(returning: (ui, exif, pendingRawData))
+        entry.continuation.resume(returning: (ui, exif, entry.rawData))
     }
 }
