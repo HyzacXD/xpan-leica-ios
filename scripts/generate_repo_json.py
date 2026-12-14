@@ -217,7 +217,9 @@ def build_repo_json() -> dict[str, Any]:
         "Leica M9/M3 color science, neural m9_distill GPU pipeline, XPan 65:24 panoramic capture, "
         "Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure "
         "Authentic Lighting, OIS Homography Night Mode stacking, Smart Long Exposure, "
-        "48MP Ultra Pixel, 251 curated LUTs & looks, and 24 Leica & XPan frames."
+        "48MP Ultra Pixel, background burst/processing queue, 251 curated LUTs & looks, and 24 Leica & XPan frames.\n\n"
+        "Tip: To download or downgrade to an older version in Feather, tap XPan Leica → "
+        "scroll to What's New → Version History → long-press any version and tap Download."
     )
 
     app_entry: dict[str, Any] = {

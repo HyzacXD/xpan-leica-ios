@@ -89,6 +89,9 @@ final class LeicaApkEngine {
     let device: MTLDevice?
     let commandQueue: MTLCommandQueue?
     let ciContext: CIContext
+    private let previewCIContext: CIContext
+    private let previewRenderLock = NSLock()
+    private let captureRenderLock = NSLock()
     let colorSpace = CGColorSpaceCreateDeviceRGB()
 
     // Compiled Metal compute pipelines
@@ -139,13 +142,16 @@ final class LeicaApkEngine {
         self.device = dev
         self.commandQueue = dev?.makeCommandQueue()
         if let d = dev {
-            self.ciContext = CIContext(mtlDevice: d, options: [
+            let opts: [CIContextOption: Any] = [
                 .workingColorSpace: CGColorSpaceCreateDeviceRGB(),
                 .workingFormat: CIFormat.RGBAh,
                 .cacheIntermediates: false
-            ])
+            ]
+            self.ciContext = CIContext(mtlDevice: d, options: opts)
+            self.previewCIContext = CIContext(mtlDevice: d, options: opts)
         } else {
             self.ciContext = CIContext(options: [.workingColorSpace: CGColorSpaceCreateDeviceRGB()])
+            self.previewCIContext = CIContext(options: [.workingColorSpace: CGColorSpaceCreateDeviceRGB()])
         }
 
         compileMetalShaders()
@@ -752,7 +758,12 @@ final class LeicaApkEngine {
             .transformed(by: CGAffineTransform(scaleX: CGFloat(lw) / e.width, y: CGFloat(lh) / e.height))
         var rgba = [UInt8](repeating: 0, count: lw * lh * 4)
         // ciContext.render(toBitmap:) places TOP of image at row 0, matching our isFlipped=true Metal texture!
-        ciContext.render(scaled, toBitmap: &rgba, rowBytes: lw * 4, bounds: CGRect(x: 0, y: 0, width: lw, height: lh), format: .RGBA8, colorSpace: colorSpace)
+        let isSmall = max(e.width, e.height) <= 1280
+        let ctx = isSmall ? previewCIContext : ciContext
+        let lock = isSmall ? previewRenderLock : captureRenderLock
+        lock.withLock {
+            ctx.render(scaled, toBitmap: &rgba, rowBytes: lw * 4, bounds: CGRect(x: 0, y: 0, width: lw, height: lh), format: .RGBA8, colorSpace: colorSpace)
+        }
 
         let plane = lw * lh
         var nchw = [Float](repeating: 0, count: 3 * plane)
@@ -1035,6 +1046,13 @@ final class LeicaApkEngine {
             ? ciImage.transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
             : ciImage
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        // Separate preview (<= 1280px) vs full-res capture CIContexts + locks so concurrent burst processing
+        // never collides with 60fps viewfinder Metal CoreImage render state!
+        let isPreviewSized = max(width, height) <= 1280
+        let activeCtx = isPreviewSized ? previewCIContext : ciContext
+        let activeLock = isPreviewSized ? previewRenderLock : captureRenderLock
+
+        activeLock.lock()
         let dest = CIRenderDestination(
             width: width,
             height: height,
@@ -1044,9 +1062,10 @@ final class LeicaApkEngine {
         )
         dest.colorSpace = colorSpace
         dest.isFlipped = true // Places TOP of CoreImage at Metal row 0!
-        _ = try? ciContext.startTask(toRender: shifted, from: bounds, to: dest, at: .zero)
+        _ = try? activeCtx.startTask(toRender: shifted, from: bounds, to: dest, at: .zero)
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
+        activeLock.unlock()
         return tex
     }
 
@@ -1059,6 +1078,27 @@ final class LeicaApkEngine {
             ci = ci.transformed(by: CGAffineTransform(translationX: origin.x - e.origin.x, y: origin.y - e.origin.y))
         }
         return ci
+    }
+
+    /// Thread-safe helper for small-image RGBA8 bitmap readouts (never contends with full-res capture CIContext).
+    func renderSmallToBitmap(_ ciImage: CIImage, buffer: inout [UInt8], width: Int, height: Int) {
+        previewRenderLock.withLock {
+            previewCIContext.render(
+                ciImage,
+                toBitmap: &buffer,
+                rowBytes: width * 4,
+                bounds: CGRect(x: 0, y: 0, width: width, height: height),
+                format: .RGBA8,
+                colorSpace: colorSpace
+            )
+        }
+    }
+
+    /// Thread-safe helper for small-image CGImage generation (e.g., Vision person segmentation preview).
+    func makeSmallCGImage(_ ciImage: CIImage) -> CGImage? {
+        previewRenderLock.withLock {
+            previewCIContext.createCGImage(ciImage, from: ciImage.extent)
+        }
     }
 
     func dispatch2D(enc: MTLComputeCommandEncoder, pso: MTLComputePipelineState, width: Int, height: Int) {

@@ -535,7 +535,7 @@ final class SceneColorTransferAndReferenceEngine {
             .transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
             .transformed(by: CGAffineTransform(scaleX: CGFloat(sw) / e.width, y: CGFloat(sh) / e.height))
         var origSample = [UInt8](repeating: 0, count: sw * sh * 4)
-        LeicaApkEngine.shared.ciContext.render(scaled, toBitmap: &origSample, rowBytes: sw * 4, bounds: CGRect(x: 0, y: 0, width: sw, height: sh), format: .RGBA8, colorSpace: LeicaApkEngine.shared.colorSpace)
+        LeicaApkEngine.shared.renderSmallToBitmap(scaled, buffer: &origSample, width: sw, height: sh)
 
         // Also build reference-graded sample for Plan.<init> (origFeats vs refFeats)
         var refSample = origSample
@@ -1113,7 +1113,7 @@ final class LeicaQuality80Engine {
             .transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
             .transformed(by: CGAffineTransform(scaleX: CGFloat(sw) / e.width, y: CGFloat(sh) / e.height))
         var rgba = [UInt8](repeating: 0, count: sw * sh * 4)
-        LeicaApkEngine.shared.ciContext.render(scaled, toBitmap: &rgba, rowBytes: sw * 4, bounds: CGRect(x: 0, y: 0, width: sw, height: sh), format: .RGBA8, colorSpace: LeicaApkEngine.shared.colorSpace)
+        LeicaApkEngine.shared.renderSmallToBitmap(scaled, buffer: &rgba, width: sw, height: sh)
 
         var hist = [Int](repeating: 0, count: 512)
         var total = 0
@@ -1154,7 +1154,7 @@ final class LeicaQuality80Engine {
             .transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
             .transformed(by: CGAffineTransform(scaleX: CGFloat(sw) / e.width, y: CGFloat(sh) / e.height))
         var rgba = [UInt8](repeating: 0, count: sw * sh * 4)
-        LeicaApkEngine.shared.ciContext.render(scaled, toBitmap: &rgba, rowBytes: sw * 4, bounds: CGRect(x: 0, y: 0, width: sw, height: sh), format: .RGBA8, colorSpace: LeicaApkEngine.shared.colorSpace)
+        LeicaApkEngine.shared.renderSmallToBitmap(scaled, buffer: &rgba, width: sw, height: sh)
 
         let n = sw * sh
         var skyCnt = 0, vegCnt = 0
@@ -1273,7 +1273,7 @@ final class LeicaQuality80Engine {
         let small = ciImage
             .transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
             .transformed(by: CGAffineTransform(scaleX: sc, y: sc))
-        guard let cg = LeicaApkEngine.shared.ciContext.createCGImage(small, from: small.extent) else {
+        guard let cg = LeicaApkEngine.shared.makeSmallCGImage(small) else {
             maskLock.lock(); maskBusy = false; maskLock.unlock()
             return
         }

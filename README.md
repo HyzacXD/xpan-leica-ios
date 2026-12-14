@@ -17,6 +17,8 @@ Or open directly on iPhone (Safari):
 
 `repo.json` is automatically updated by GitHub Actions (`.github/workflows/update-feather-repo.yml`) whenever a new GitHub Release is published.
 
+> **Downloading older versions in Feather:** Open **XPan Leica** inside the source → scroll to **What's New → Version History** → **long-press** any older version row and tap the download arrow.
+
 ## Highlights
 - **GCam-Style Vertical Portrait UI** with Dynamic Island clearance, floating EV slider, tap-to-focus, tap-and-hold **AE/AF LOCK**, and always-on continuous **AF-C**.
 - **Forced Physical Telephoto & Manual Macro**: Direct physical lens locking for Ultra-Wide (`0.5×`), Wide (`1×` / `2×`), Telephoto (`3× 77mm` / `5× 120mm`), plus a dedicated manual **Macro** button (zero unwanted auto-macro).

@@ -306,6 +306,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
             keepOriginal: Bool,
             saveRawDng: Bool,
             useFilmDevelop: Bool,
+            developToken: Int,
             captureStartTime: CFAbsoluteTime
         )
         case multiFrame(
@@ -344,6 +345,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
     private var isProcessingWorkerActive: Bool = false
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var burstTask: Task<Void, Never>?
+    private var developSessionToken: Int = 0
 
     // Streaming accumulators
     private var nightAccumulator: LunaNightAccumulator?
@@ -1118,7 +1120,11 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
         let wantsRaw = (algo == .rawHdr || algo == .processZero || AppSettings.shared.saveRawDng)
         let intervalNs: UInt64 = wantsRaw ? 420_000_000 : 280_000_000
 
+        jobQueueLock.withLock { developSessionToken += 1 }
+
         DispatchQueue.main.async {
+            self.developPhase = 0
+            self.frozenFrame = nil
             self.isBurstCapturing = true
             self.burstShotCount = 0
         }
@@ -1253,7 +1259,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
             refreshQueueCountUI()
 
             switch job {
-            case let .single(img, exif, dng, params, algo, mode, tier, isoFallback, keepOriginal, saveRawDng, useFilmDevelop, start):
+            case let .single(img, exif, dng, params, algo, mode, tier, isoFallback, keepOriginal, saveRawDng, useFilmDevelop, devToken, start):
                 await processSingleJob(
                     img: img,
                     exif: exif,
@@ -1266,6 +1272,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                     keepOriginal: keepOriginal,
                     saveRawDng: saveRawDng,
                     useFilmDevelop: useFilmDevelop,
+                    developToken: devToken,
                     captureStartTime: start
                 )
             case let .multiFrame(jpegs, rawDngs, firstExif, firstDng, params, mode, tier, isoFallback, upscaleFactor, requestedCount):
@@ -1307,6 +1314,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
         keepOriginal: Bool,
         saveRawDng: Bool,
         useFilmDevelop: Bool,
+        developToken: Int,
         captureStartTime: CFAbsoluteTime
     ) async {
         let needRawForAlgo = (algo == .rawHdr || algo == .processZero)
@@ -1381,25 +1389,27 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                 canPairRaw: canPair
             )
 
-            // Only play the unhurried Film Develop reveal when no additional shots are waiting in the queue
-            let hasMoreQueued = (totalPendingCount() > 1)
-            if useFilmDevelop && !hasMoreQueued {
+            // Only play Film Develop if this shot is STILL the active develop session & no burst/newer shot took over!
+            let tokenStillValid: () -> Bool = {
+                self.jobQueueLock.withLock { self.developSessionToken == developToken }
+            }
+            if useFilmDevelop && tokenStillValid() && totalPendingCount() <= 1 {
                 let elapsed = CFAbsoluteTimeGetCurrent() - captureStartTime
                 if elapsed < 0.65 {
                     try? await Task.sleep(nanoseconds: UInt64((0.65 - elapsed) * 1_000_000_000))
                 }
-                if totalPendingCount() <= 1 {
+                if tokenStillValid() && totalPendingCount() <= 1 {
                     await MainActor.run { self.developPhase = 2 }
                     try? await Task.sleep(nanoseconds: 140_000_000)
                 }
-                if totalPendingCount() <= 1 {
+                if tokenStillValid() && totalPendingCount() <= 1 {
                     await MainActor.run {
                         self.frozenFrame = finalImg
                         self.developPhase = 3
                     }
                     try? await Task.sleep(nanoseconds: 720_000_000)
                 }
-                if totalPendingCount() <= 1 {
+                if tokenStillValid() && totalPendingCount() <= 1 {
                     await MainActor.run { self.developPhase = 4 }
                     try? await Task.sleep(nanoseconds: 220_000_000)
                 }
@@ -1410,7 +1420,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                 self.lastCapturedFull = img
                 self.lastCapturedExif = exif
                 self.lastCapturedRawData = dng
-                if self.developPhase != 0 {
+                if tokenStillValid() && self.developPhase != 0 {
                     self.developPhase = 0
                     self.frozenFrame = nil
                 }
@@ -1612,6 +1622,10 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
         refreshQueueCountUI()
 
         let useFilmDevelop = !fastMode && !isBurst && activeSingles == 1 && totalPendingCount() <= 1 && AppSettings.shared.captureFX == .filmDevelop
+        let devToken: Int = jobQueueLock.withLock {
+            developSessionToken += 1
+            return developSessionToken
+        }
         let isX2D = !params.body.isXPan
         let rawSnap = useFilmDevelop ? snapshotPreviewUIImage() : nil
         let capturedTier = sceneTier
@@ -1619,10 +1633,12 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
         let captureStart = CFAbsoluteTimeGetCurrent()
 
         DispatchQueue.main.async {
-            // If user taps again while an earlier Film Develop card is on screen, dismiss it immediately
-            if !useFilmDevelop && self.developPhase != 0 {
-                self.developPhase = 0
-                self.frozenFrame = nil
+            // Immediately dismiss any earlier Film Develop overlay whenever another shot or burst fires!
+            if !useFilmDevelop {
+                if self.developPhase != 0 || self.frozenFrame != nil {
+                    self.developPhase = 0
+                    self.frozenFrame = nil
+                }
             }
             AudioHapticsEngine.shared.playShutter(isCurtain: !useFilmDevelop, isX2D: isX2D)
             if useFilmDevelop {
@@ -1656,6 +1672,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                         keepOriginal: keepOriginal,
                         saveRawDng: saveRawDng,
                         useFilmDevelop: useFilmDevelop,
+                        developToken: devToken,
                         captureStartTime: captureStart
                     )
                 )

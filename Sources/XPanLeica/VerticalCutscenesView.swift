@@ -1163,6 +1163,7 @@ struct FilmDevelopOverlay: View {
                 .opacity(phase == 2 ? 0.96 : 0.0)
                 .animation(.easeInOut(duration: phase == 2 ? 0.20 : 0.58), value: phase)
         }
+        .clipped()
         .allowsHitTesting(false)
     }
 }

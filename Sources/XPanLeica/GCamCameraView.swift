@@ -770,8 +770,8 @@ struct GCamCameraView: View {
                         .position(pt)
                 }
 
-                // In-Camera Cutscenes: Film Develop, HQ Multi-Frame, LUNA Night, Curtain, Lens Shutter
-                if camera.developPhase > 0, let fr = camera.frozenFrame {
+                // In-Camera Cutscenes: Film Develop (never shown during burst), HQ Multi-Frame, LUNA Night, Curtain, Lens Shutter
+                if !camera.isBurstCapturing && camera.developPhase > 0, let fr = camera.frozenFrame {
                     FilmDevelopOverlay(image: fr, phase: camera.developPhase)
                 }
 
@@ -1795,9 +1795,17 @@ struct GCamCameraView: View {
     }
 
     private func triggerCurtainFlash() {
-        curtainAlpha = 1.0
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-            withAnimation(.linear(duration: 0.12)) { curtainAlpha = 0 }
+        if camera.isBurstCapturing {
+            // Subtle fast shutter blink during continuous burst so live framing stays crystal clear
+            curtainAlpha = 0.22
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
+                withAnimation(.linear(duration: 0.065)) { curtainAlpha = 0 }
+            }
+        } else {
+            curtainAlpha = 0.72
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) {
+                withAnimation(.linear(duration: 0.095)) { curtainAlpha = 0 }
+            }
         }
     }
 

@@ -582,7 +582,7 @@ final class AppSettings: ObservableObject {
     @Published var frameStyle: FrameStyle { didSet { UserDefaults.standard.set(frameStyle.rawValue, forKey: "frame_style") } }
     @Published var autoFrame: Bool { didSet { UserDefaults.standard.set(autoFrame, forKey: "auto_frame") } }
     @Published var showLunaLogo: Bool { didSet { UserDefaults.standard.set(showLunaLogo, forKey: "show_luna_logo") } }
-    @Published var captureFX: CaptureFXStyle { didSet { UserDefaults.standard.set(captureFX.rawValue, forKey: "capture_fx") } }
+    @Published var captureFX: CaptureFXStyle { didSet { UserDefaults.standard.set(captureFX.rawValue, forKey: "capture_fx_v3") } }
     @Published var shutterSound: ShutterSoundOption { didSet { UserDefaults.standard.set(shutterSound.rawValue, forKey: "shutter_snd") } }
     @Published var lensSwitchFX: LensSwitchFX { didSet { UserDefaults.standard.set(lensSwitchFX.rawValue, forKey: "lens_fx") } }
     @Published var normalAlgo: NormalAlgo { didSet { UserDefaults.standard.set(normalAlgo.rawValue, forKey: "normal_algo_v2") } }
@@ -620,7 +620,11 @@ final class AppSettings: ObservableObject {
         self.frameStyle = FrameStyle(rawValue: d.integer(forKey: "frame_style")) ?? .leicaClassicWhite
         self.autoFrame = d.bool(forKey: "auto_frame")
         self.showLunaLogo = d.object(forKey: "show_luna_logo_v2") as? Bool ?? false
-        self.captureFX = CaptureFXStyle(rawValue: d.integer(forKey: "capture_fx")) ?? .curtain
+        if let rawFX = d.object(forKey: "capture_fx_v3") as? Int, let parsedFX = CaptureFXStyle(rawValue: rawFX) {
+            self.captureFX = parsedFX
+        } else {
+            self.captureFX = .curtain
+        }
         self.shutterSound = ShutterSoundOption(rawValue: d.integer(forKey: "shutter_snd")) ?? .leicaMech
         self.lensSwitchFX = LensSwitchFX(rawValue: d.integer(forKey: "lens_fx")) ?? .zoomBlur
         self.normalAlgo = NormalAlgo(rawValue: d.integer(forKey: "normal_algo_v2")) ?? .hardwareIsp
