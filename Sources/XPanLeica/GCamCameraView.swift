@@ -360,7 +360,7 @@ struct GCamCameraView: View {
                 Button {
                     AudioHapticsEngine.shared.playFilterTick()
                     settings.authenticLighting.toggle()
-                    showToast(settings.authenticLighting ? "Authentic Lighting: ON (LCT1 + Vision Mask)" : "Authentic Lighting: OFF")
+                    showToast(settings.authenticLighting ? "Authentic Lighting: ON (DSLR S-Curve)" : "Authentic Lighting: OFF")
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: settings.authenticLighting ? "sun.max.fill" : "sun.max")

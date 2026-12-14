@@ -1651,3 +1651,176 @@ final class LeicaIpeAeEngine {
     }
     """
 }
+
+// MARK: - 6. True DSLR Fixed-Exposure Authentic Lighting Engine (De-HDR S-Curve + Optical Falloff + Subtractive Density)
+
+final class DslrAuthenticLightingEngine {
+    static let shared = DslrAuthenticLightingEngine()
+
+    private var dslrLightPSO: MTLComputePipelineState?
+
+    private init() {
+        guard let dev = LeicaApkEngine.shared.device,
+              let lib = try? dev.makeLibrary(source: Self.metalSource, options: nil),
+              let fn = lib.makeFunction(name: "dslr_authentic_lighting") else { return }
+        dslrLightPSO = try? dev.makeComputePipelineState(function: fn)
+    }
+
+    /// Mimics a fixed-exposure DSLR / full-frame prime lens instead of flat smartphone Smart HDR:
+    /// deep velvety shadows (de-HDR toe), steep sculpted S-curve midtone contrast, crisp glowing highlight shoulder,
+    /// linear-light cosine^4 optical falloff, and subtractive shadow color density.
+    func applyDslrAuthenticLighting(
+        to input: CIImage,
+        metrics: LeicaSceneMetrics,
+        strength: Float = 1.0
+    ) -> CIImage {
+        guard strength > 0.005,
+              let queue = LeicaApkEngine.shared.commandQueue,
+              let pso = dslrLightPSO else { return input }
+
+        let ext = input.extent
+        let w = Int(ext.width.rounded())
+        let h = Int(ext.height.rounded())
+        guard w > 8, h > 8 else { return input }
+
+        guard let inTex = LeicaApkEngine.shared.renderCIImageToTexture(input, width: w, height: h),
+              let outTex = LeicaApkEngine.shared.makeTexture(width: w, height: h, format: .bgra8Unorm, usage: [.shaderWrite, .shaderRead]),
+              let cmdBuf = queue.makeCommandBuffer(),
+              let enc = cmdBuf.makeComputeCommandEncoder() else { return input }
+
+        // Keep fixed-exposure character: bright scenes get deeper shadow crush & crisp speculars;
+        // dim/night scenes keep moody rich blacks without crushing into pure clip.
+        let isDim = (metrics.p50 < 0.30 || metrics.estimatedLux < 80.0)
+        var u = DslrLightUniforms(
+            contrast: isDim ? 1.24 : 1.32,
+            shadowToe: isDim ? 1.18 : 1.28,
+            blackAnchor: isDim ? 0.016 : 0.024,
+            highlightKnee: 0.78,
+            opticalFalloff: isDim ? 0.34 : 0.42,
+            shadowDensity: 0.14,
+            centerKeyLift: 0.055,
+            strength: max(0.0, min(1.0, strength))
+        )
+
+        enc.setComputePipelineState(pso)
+        enc.setTexture(inTex, index: 0)
+        enc.setTexture(outTex, index: 1)
+        enc.setBytes(&u, length: MemoryLayout<DslrLightUniforms>.stride, index: 0)
+        LeicaApkEngine.shared.dispatch2D(enc: enc, pso: pso, width: w, height: h)
+        enc.endEncoding()
+        cmdBuf.commit()
+        cmdBuf.waitUntilCompleted()
+
+        return LeicaApkEngine.shared.textureToCIImage(outTex, origin: ext.origin) ?? input
+    }
+
+    private struct DslrLightUniforms {
+        var contrast: Float
+        var shadowToe: Float
+        var blackAnchor: Float
+        var highlightKnee: Float
+        var opticalFalloff: Float
+        var shadowDensity: Float
+        var centerKeyLift: Float
+        var strength: Float
+    }
+
+    private static let metalSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct DslrLightUniforms {
+        float contrast;
+        float shadowToe;
+        float blackAnchor;
+        float highlightKnee;
+        float opticalFalloff;
+        float shadowDensity;
+        float centerKeyLift;
+        float strength;
+    };
+
+    inline float3 dslr_to_lin(float3 c) {
+        return pow(max(c, float3(0.0f)), float3(2.2f));
+    }
+
+    inline float3 dslr_to_srgb(float3 c) {
+        return pow(max(c, float3(0.0f)), float3(1.0f / 2.2f));
+    }
+
+    // True DSLR Fixed-Exposure S-Curve + Optical Cosine^4 Light Falloff (De-HDR!)
+    kernel void dslr_authentic_lighting(
+        texture2d<float, access::read> inTex [[texture(0)]],
+        texture2d<float, access::write> outTex [[texture(1)]],
+        constant DslrLightUniforms &u [[buffer(0)]],
+        uint2 gid [[thread_position_in_grid]]
+    ) {
+        uint W = outTex.get_width();
+        uint H = outTex.get_height();
+        if (gid.x >= W || gid.y >= H) return;
+
+        float4 px = inTex.read(gid);
+        float3 orig = px.rgb;
+
+        // 1. Fixed-exposure optical light falloff in linear light (natural lens illumination, NOT a muddy grey vignette)
+        float2 uv = (float2(gid) + 0.5f) / float2(float(W), float(H));
+        float2 p = (uv - 0.5f) * 2.0f;
+        float r2 = clamp(0.55f * p.x * p.x + 0.45f * p.y * p.y, 0.0f, 1.4f);
+        float centerSpot = exp(-r2 * 1.35f);
+        // Cosine^4 optical rolloff in linear light: edges naturally drop ~0.5-0.75 EV while center stays crisp
+        float lensGain = pow(max(0.15f, 1.0f - u.opticalFalloff * min(1.0f, r2)), 1.45f)
+                       * (1.0f + u.centerKeyLift * centerSpot);
+
+        float3 lin = dslr_to_lin(orig);
+        float linY = dot(lin, float3(0.2126f, 0.7152f, 0.0722f));
+        // Protect bright specular light sources so they still glow even near edges
+        float specGuard = smoothstep(0.45f, 0.92f, pow(max(linY, 0.0f), 1.0f / 2.2f));
+        float effLensGain = mix(lensGain, 1.0f, specGuard * 0.65f);
+        lin *= effLensGain;
+
+        // 2. Perceptual DSLR Filmic S-Curve (undoes iPhone Smart HDR shadow-lifting!)
+        float3 srgb = clamp(dslr_to_srgb(lin), 0.0f, 1.0f);
+        float y = dot(srgb, float3(0.2126f, 0.7152f, 0.0722f));
+
+        // Anchor true deep shadows (de-HDR black point + optical toe)
+        float yToe = max(0.0f, (y - u.blackAnchor) / max(0.5f, 1.0f - u.blackAnchor));
+        float shadowW = 1.0f - smoothstep(0.04f, 0.48f, yToe);
+        yToe = mix(yToe, pow(max(yToe, 0.0f), u.shadowToe), shadowW);
+
+        // Steep constructed S-curve around 0.48 pivot (real contrasty fixed-exposure rolloff!)
+        float pivot = 0.48f;
+        float centered = (yToe - pivot) * u.contrast + pivot;
+        // Blend with smooth cubic S-curve so transitions feel optical & analog
+        float cubicS = yToe * yToe * (3.0f - 2.0f * yToe);
+        float yCurved = mix(centered, cubicS, 0.24f);
+
+        // Crisp glowing highlight shoulder above u.highlightKnee (speculars stay luminous, never flat HDR grey)
+        if (yCurved > u.highlightKnee) {
+            float over = yCurved - u.highlightKnee;
+            float head = 1.0f - u.highlightKnee;
+            yCurved = u.highlightKnee + head * tanh(over / max(0.08f, head * 1.15f));
+        }
+        yCurved = clamp(yCurved, 0.0f, 1.0f);
+
+        // Reconstruct RGB preserving hue & avoiding shadow chroma blowup
+        float ratio = (y > 1e-4f) ? (yCurved / y) : 0.0f;
+        float3 sculpted = clamp(srgb * mix(1.0f, ratio, 0.94f), 0.0f, 1.0f);
+
+        // 3. Subtractive DSLR color density: richer midtones/shadows, cleaner luminous highlights
+        float sy = dot(sculpted, float3(0.2126f, 0.7152f, 0.0722f));
+        float midShadowBand = smoothstep(0.04f, 0.22f, sy) * (1.0f - smoothstep(0.62f, 0.92f, sy));
+        float hiDesat = smoothstep(0.76f, 0.98f, sy);
+        float satMul = 1.0f + u.shadowDensity * midShadowBand - 0.10f * hiDesat;
+        sculpted = clamp(mix(float3(sy), sculpted, satMul), 0.0f, 1.0f);
+
+        // Subtle warm/cool split-tone depth (micro-cool deep shadows, warm-neutral lit highlights -> "constructed" DSLR vibe!)
+        float deepSh = 1.0f - smoothstep(0.0f, 0.34f, sy);
+        float litHi = smoothstep(0.42f, 0.86f, sy);
+        sculpted += float3(-0.008f, -0.002f, 0.011f) * deepSh * sy * 2.5f;
+        sculpted += float3(0.009f, 0.003f, -0.007f) * litHi * (1.0f - sy);
+
+        float3 outRgb = clamp(mix(orig, clamp(sculpted, 0.0f, 1.0f), u.strength), 0.0f, 1.0f);
+        outTex.write(float4(outRgb, px.a), gid);
+    }
+    """
+}

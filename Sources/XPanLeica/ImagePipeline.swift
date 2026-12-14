@@ -325,7 +325,7 @@ final class ImagePipeline {
             }
         }()
         let styleVig: Double = effectiveLeicaStyle == .authentic ? 0.62 : (effectiveLeicaStyle == .vibrant ? 0.24 : 0.0)
-        let authLightVig: Double = params.authenticLighting ? 0.34 : 0.0
+        let authLightVig: Double = 0.0 // DslrAuthenticLightingEngine already performs linear-light cosine^4 optical falloff!
         // Take max() once so Neural + Global Style + Authentic Lighting NEVER stack Madrid twice!
         let baseVig: Double = max(max(neuralVig, entry.defaultVignette * min(1.0, scaledStrength) * 1.4), max(styleVig, authLightVig))
         let effVig = min(1.0, baseVig + effectiveAdjust.vignetteBoost / 100.0)
@@ -380,7 +380,7 @@ final class ImagePipeline {
         return ci.cropped(to: extent)
     }
 
-    // MARK: - Authentic Lighting Pipeline (Dimensional Optical Sculpt + SceneColorTransfer LCT1 + Vision Person Mask)
+        // MARK: - Authentic Lighting Pipeline (True DSLR Fixed-Exposure De-HDR S-Curve + Optical Depth + Vision Subject Separation)
 
     private func applyAuthenticLightingPipeline(
         to input: CIImage,
@@ -390,21 +390,15 @@ final class ImagePipeline {
         zoomRatio: Float,
         isPreview: Bool
     ) -> CIImage {
-        var ci = input
+        // 1. Primary DSLR Fixed-Exposure De-HDR S-Curve + Linear Cosine^4 Optical Falloff (identical on preview & capture!)
+        var ci = DslrAuthenticLightingEngine.shared.applyDslrAuthenticLighting(
+            to: input,
+            metrics: metrics,
+            strength: 1.0
+        )
+
+        // 2. Subtle optical shading & micro-contrast from leica.apk .bin (NO HDR shadow lifting!)
         if !isPreview {
-            if let film = LeicaApkEngine.shared.applyFilmInput(to: ci, metrics: metrics, iso: iso, mono: false) {
-                ci = blend(original: ci, filtered: film, amount: 0.72)
-            }
-            ci = SceneColorTransferAndReferenceEngine.shared.applyAdaptiveReferenceTone(
-                to: ci,
-                metrics: metrics,
-                strength: 0.45,
-                isPreview: false
-            )
-            if let dl = LeicaApkEngine.shared.applyLeicaDaylight(to: ci, metrics: metrics, isVibrant: false) {
-                ci = blend(original: ci, filtered: dl, amount: 0.65)
-            }
-            ci = CameraLookToneEngine.shared.applyNightHighlightsShoulder(to: ci, metrics: metrics)
             if let sh = LeicaParamsShadingEngine.shared.applyAdaptiveLookupAndShading(
                 to: ci,
                 useM3: false,
@@ -412,41 +406,23 @@ final class ImagePipeline {
                 zoomRatio: zoomRatio,
                 sceneName: "common",
                 applyShading: true,
-                lutStrength: 0.20,
-                shadingStrength: 0.55
+                lutStrength: 0.14,
+                shadingStrength: 0.45
             ) {
                 ci = sh
             }
-            ci = LeicaIpeAeEngine.shared.applyIpeColorAndGamma(to: ci, metrics: metrics, zoomRatio: zoomRatio, strength: 0.25)
-            ci = LeicaQuality80Engine.shared.applyLm9StatsBalance(to: ci, strength: 0.16)
-            ci = LeicaQuality80Engine.shared.applyPersonMaskedFinish(
-                original: original,
-                graded: ci,
-                subjectLightLift: 0.09,
-                skinProtectStrength: 0.35,
-                isPreview: false
-            )
-        } else {
-            ci = SceneColorTransferAndReferenceEngine.shared.applyAdaptiveReferenceTone(
-                to: ci,
-                metrics: metrics,
-                strength: 0.40,
-                isPreview: true
-            )
-            if let dl = LeicaApkEngine.shared.applyLeicaDaylight(to: ci, metrics: metrics, isVibrant: false) {
-                ci = blend(original: ci, filtered: dl, amount: 0.55)
-            }
-            if let pv = LeicaApkEngine.shared.applyPreviewLmLook(to: ci, mode: 4, strength: 0.40) {
-                ci = pv
-            }
-            ci = LeicaQuality80Engine.shared.applyPersonMaskedFinish(
-                original: original,
-                graded: ci,
-                subjectLightLift: 0.08,
-                skinProtectStrength: 0.30,
-                isPreview: true
-            )
+            // Protect specular bulbs in dark scenes without lifting shadows
+            ci = CameraLookToneEngine.shared.applyNightHighlightsShoulder(to: ci, metrics: metrics)
         }
+
+        // 3. Vision Person-Masked DSLR Separation: protect natural subject skin while letting background fall off ~0.35 stops!
+        ci = LeicaQuality80Engine.shared.applyPersonMaskedFinish(
+            original: original,
+            graded: ci,
+            subjectLightLift: 0.03,
+            skinProtectStrength: 0.28,
+            isPreview: isPreview
+        )
         return ci
     }
 
@@ -642,6 +618,74 @@ final class ImagePipeline {
         } catch {
             return nil
         }
+    }
+
+    /// Full 3x3 projective homography alignment (`VNHomographicImageRegistrationRequest` -> `CIPerspectiveTransform`)
+    /// handling handheld X/Y shift, wrist roll, pitch, and yaw so corners stay razor-sharp during Night stacking!
+    /// Falls back cleanly to translational alignment if homography fails or is degenerate.
+    func alignImageHomography(
+        reference: CIImage,
+        moving: CIImage,
+        maxCornerShiftFraction: CGFloat = 0.075
+    ) -> CIImage? {
+        let refNorm = normalizeOrigin(reference)
+        let movNorm = normalizeOrigin(moving)
+        let targetRect = refNorm.extent
+        let w = targetRect.width
+        let h = targetRect.height
+        guard w > 64, h > 64 else { return movNorm }
+
+        let regScale = min(1.0, 640.0 / max(w, h))
+        let refSmall = refNorm.transformed(by: CGAffineTransform(scaleX: regScale, y: regScale))
+        let movSmall = movNorm.transformed(by: CGAffineTransform(scaleX: regScale, y: regScale))
+
+        let homReq = VNHomographicImageRegistrationRequest(targetedCIImage: movSmall)
+        let handler = VNImageRequestHandler(ciImage: refSmall, options: [.ciContext: ciContext])
+        if (try? handler.perform([homReq])) != nil,
+           let obs = homReq.results?.first as? VNImageHomographicAlignmentObservation {
+            let m = obs.warpTransform // column-major simd_float3x3 mapping moving -> reference in small-image coordinates
+            let invS = Float(1.0 / regScale)
+            let s = Float(regScale)
+
+            // Map the 4 corners of `moving` into `reference` space using full 3x3 projective warp
+            func mapCorner(_ x: CGFloat, _ y: CGFloat) -> CGPoint? {
+                let sx = Float(x) * s
+                let sy = Float(y) * s
+                let v = m * SIMD3<Float>(sx, sy, 1.0)
+                guard abs(v.z) > 1e-4, v.x.isFinite, v.y.isFinite, v.z.isFinite else { return nil }
+                return CGPoint(x: CGFloat((v.x / v.z) * invS), y: CGFloat((v.y / v.z) * invS))
+            }
+
+            if let bl = mapCorner(0, 0),
+               let br = mapCorner(w, 0),
+               let tl = mapCorner(0, h),
+               let tr = mapCorner(w, h) {
+                let maxDisp = max(w, h) * maxCornerShiftFraction
+                let cornersOk =
+                    hypot(bl.x - 0, bl.y - 0) <= maxDisp &&
+                    hypot(br.x - w, br.y - 0) <= maxDisp &&
+                    hypot(tl.x - 0, tl.y - h) <= maxDisp &&
+                    hypot(tr.x - w, tr.y - h) <= maxDisp
+
+                if cornersOk {
+                    let persp = CIFilter.perspectiveTransform()
+                    persp.inputImage = movNorm.clampedToExtent()
+                    persp.bottomLeft = bl
+                    persp.bottomRight = br
+                    persp.topLeft = tl
+                    persp.topRight = tr
+                    if let warped = persp.outputImage?.cropped(to: targetRect) {
+                        return warped
+                    }
+                }
+            }
+        }
+
+        // Graceful fallback to sub-pixel translational registration
+        if let shift = computeAlignmentTransform(reference: refNorm, moving: movNorm, maxShiftFraction: maxCornerShiftFraction) {
+            return movNorm.clampedToExtent().transformed(by: shift).cropped(to: targetRect)
+        }
+        return nil
     }
 
     // MARK: - Vision-Aligned Multi-Frame HQ / HQ RAW / Ultra Pixel Super-Res Merge

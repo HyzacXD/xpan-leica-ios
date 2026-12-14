@@ -349,21 +349,18 @@ final class LunaNightAccumulator {
             .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
             .cropped(to: targetRect)
 
-        // Align frames 1..N onto base frame 0 using Apple Vision translational registration
+        // Align frames 1..N onto base frame 0 using full 3x3 Vision homography (handles roll/pitch/yaw + shift!)
         var alignedCI = normalized
         if let ref = baseCI, !isTripod {
-            guard let shift = ImagePipeline.shared.computeAlignmentTransform(
+            guard let warped = ImagePipeline.shared.alignImageHomography(
                 reference: ref,
                 moving: normalized,
-                maxShiftFraction: 0.055
+                maxCornerShiftFraction: 0.075
             ) else {
                 rejectedCount += 1
                 return
             }
-            alignedCI = normalized
-                .clampedToExtent()
-                .transformed(by: shift)
-                .cropped(to: targetRect)
+            alignedCI = warped
         }
 
         let n = width * height
@@ -561,9 +558,9 @@ final class LunaNightAccumulator {
         let invBp = 1.0 / max(1e-4, 1.0 - bp)
         let medY = max((histPct(histY, 0.50) - bp) * invBp, 1e-4)
 
-        // Adaptive night exposure lift: target median ~0.085 linear (brighter & cleaner than raw dark video!)
-        let targetKey: Float = 0.085
-        let aExp: Float = medY < targetKey ? max(0.46, min(1.0, log(targetKey) / log(medY))) : 1.0
+        // Adaptive night exposure lift: preserve deep true night blacks without muddy grey wash!
+        let targetKey: Float = 0.068
+        let aExp: Float = medY < targetKey ? max(0.52, min(1.0, log(targetKey) / log(medY))) : 1.0
 
         // Partial grey-world WB (25% pull toward neutral)
         var wR: Float = 1.0, wG: Float = 1.0, wB: Float = 1.0
@@ -688,7 +685,7 @@ final class LunaNightAccumulator {
                 lnf *= (1.0 - ss(0.25, 0.70, yp))
                 lnf *= ss(0.0002, 0.002, yp)
                 if lnf > 0 {
-                    let gain = exp(min(lnf, log(14.0)))
+                    let gain = exp(min(lnf, log(6.5)))
                     r *= gain; g *= gain; b *= gain
                 }
 
@@ -740,7 +737,84 @@ final class LunaNightAccumulator {
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                 provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
               ) else { return nil }
+        // Run Quality80 ChromaPass & LowLightPass so dark skies stay velvety clean with zero color blotches!
+        let mergedCI = CIImage(cgImage: cg)
+        let metrics = LeicaApkEngine.shared.analyzeScene(mergedCI, iso: 1600, exposureSec: 0.12, aperture: 1.8)
+        let denoisedCI = LeicaQuality80Engine.shared.applyChromaAndLowLightPass(to: mergedCI, iso: 1600, metrics: metrics)
+        if let finalCG = ciContext.createCGImage(denoisedCI, from: denoisedCI.extent) {
+            return UIImage(cgImage: finalCG)
+        }
         return UIImage(cgImage: cg)
+    }
+
+    /// Blends an optional short-exposure highlight anchor frame into bright specular areas (`> 0.52` linear)
+    /// so streetlights, storefronts, and neon signs retain crisp detail & color instead of clipping white!
+    func mergeHighlightAnchor(_ highlightCI: CIImage, isTripod: Bool) {
+        guard frameCount > 0, let ref = baseCI else { return }
+        let targetRect = CGRect(x: 0, y: 0, width: width, height: height)
+        let e = highlightCI.extent
+        guard e.width > 16, e.height > 16 else { return }
+        let normalized = highlightCI
+            .transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
+            .transformed(by: CGAffineTransform(scaleX: CGFloat(width) / e.width, y: CGFloat(height) / e.height))
+            .cropped(to: targetRect)
+
+        let aligned: CIImage
+        if !isTripod, let warped = ImagePipeline.shared.alignImageHomography(reference: ref, moving: normalized, maxCornerShiftFraction: 0.08) {
+            aligned = warped
+        } else {
+            aligned = normalized
+        }
+
+        let n = width * height
+        var rgba = [UInt8](repeating: 0, count: n * 4)
+        ciContext.render(aligned, toBitmap: &rgba, rowBytes: width * 4, bounds: targetRect, format: .RGBA8, colorSpace: colorSpace)
+        let lin = Self.srgbToLinear
+        for i in 0..<n {
+            let invW = 1.0 / max(accW[i], 1e-5)
+            let curY = 0.2126 * (accR[i] * invW) + 0.7152 * (accG[i] * invW) + 0.0722 * (accB[i] * invW)
+            if curY > 0.52 {
+                let p = i * 4
+                let hr = lin[Int(rgba[p])]
+                let hg = lin[Int(rgba[p + 1])]
+                let hb = lin[Int(rgba[p + 2])]
+                let hBlend = min(0.75, (curY - 0.52) / 0.42)
+                let extraW = accW[i] * hBlend * 1.4
+                accR[i] += hr * extraW
+                accG[i] += hg * extraW
+                accB[i] += hb * extraW
+                accW[i] += extraW
+            }
+        }
+    }
+
+    /// Computes a fast center-50% sharpness score so the sharpest burst frame becomes the alignment anchor!
+    static func sharpnessScore(of ciImage: CIImage, ciContext: CIContext = ImagePipeline.shared.ciContext) -> Float {
+        let sw = 240, sh = 240
+        let e = ciImage.extent
+        guard e.width > 16, e.height > 16 else { return 0 }
+        let small = ciImage
+            .transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
+            .transformed(by: CGAffineTransform(scaleX: CGFloat(sw) / e.width, y: CGFloat(sh) / e.height))
+        var rgba = [UInt8](repeating: 0, count: sw * sh * 4)
+        ciContext.render(small, toBitmap: &rgba, rowBytes: sw * 4, bounds: CGRect(x: 0, y: 0, width: sw, height: sh), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        var sum: Float = 0
+        var cnt = 0
+        var y = 60
+        while y < 180 {
+            var x = 60
+            while x < 180 {
+                let p = (y * sw + x) * 4
+                let g0 = Float(rgba[p + 1])
+                let gx = Float(rgba[p + 5])
+                let gy = Float(rgba[((y + 1) * sw + x) * 4 + 1])
+                sum += abs(g0 - gx) + abs(g0 - gy)
+                cnt += 1
+                x += 2
+            }
+            y += 2
+        }
+        return cnt > 0 ? sum / Float(cnt) : 0
     }
 }
 

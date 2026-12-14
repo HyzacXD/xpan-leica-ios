@@ -1335,20 +1335,19 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
         }
     }
 
-    // MARK: - True Hardware Slow-Shutter LUNA Night (Vision-Aligned Linear Merge + Local Bilateral Tone Map)
+    // MARK: - True Hardware OIS Multi-Frame LUNA Night (Sharpest-Anchor + 3x3 Homography + Highlight Bracket + Linear Merge)
 
     private func startNightCapture() {
         let secs = Double(AppSettings.shared.nightSeconds)
         let snap = snapshotPreviewUIImage()
         let isTripod = levelState.isTripodSteady
-        let dim = renderParams.body.isXPan ? (w: 1950, h: 720) : (w: 1500, h: 2000)
-        nightAccumulator = LunaNightAccumulator(width: dim.w, height: dim.h)
-        nightTargetSecs = secs
-        nightStartTime = CFAbsoluteTimeGetCurrent()
-        nightLastSampleTime = 0
+        let params = renderParams
+        let dim = params.body.isXPan ? (w: 2925, h: 1080) : (w: 2268, h: 3024)
+        // Capture real OIS-stabilized full-res still frames evenly spaced across nightSeconds (6..16 frames!)
+        let targetFrameCount = max(6, min(16, Int((secs * (isTripod ? 1.8 : 2.2)).rounded())))
         nightActive = true
 
-        // Engage real hardware slow-shutter exposure (up to 1/6s handheld, 1/2s on tripod) + lock AF & WB!
+        // Engage OIS-safe slow shutter (handheld <= 1/10s so every still is razor-sharp with OIS; tripod <= 1/2s!)
         engageSlowShutterForNight(isTripod: isTripod)
 
         DispatchQueue.main.async {
@@ -1356,82 +1355,117 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
             self.frozenFrame = snap
             self.nightRemainingSec = secs
             self.nightFramesCount = 0
-            self.captureProgress = 0
-            self.captureStageLabel = isTripod ? "NIGHT · Tripod Slow-Shutter" : "NIGHT · Handheld Stacking"
-            AudioHapticsEngine.shared.playShutter(isCurtain: true, isX2D: !self.renderParams.body.isXPan)
-        }
-    }
-
-    private func engageSlowShutterForNight(isTripod: Bool) {
-        sessionQueue.async { [weak self] in
-            guard let self = self, let dev = self.currentDevice else { return }
-            try? dev.lockForConfiguration()
-            // Lock focus & white balance so stacked frames stay consistent
-            if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
-            if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
-
-            if dev.isExposureModeSupported(.custom) {
-                let minD = CMTimeGetSeconds(dev.activeFormat.minExposureDuration)
-                let maxD = CMTimeGetSeconds(dev.activeFormat.maxExposureDuration)
-                let curD = CMTimeGetSeconds(dev.exposureDuration)
-                let curISO = dev.iso
-
-                // Push true longer shutter (handheld <= 1/6s to avoid motion blur; tripod <= 1/2s for deep photons!)
-                let targetShutter = min(maxD, max(minD, isTripod ? 0.50 : 0.167))
-                // Boost effective exposure by ~1.5-2.0 stops in dark scenes while keeping ISO reasonable so stacking crushes noise!
-                let evBoost: Double = (self.sceneTier == .dark) ? 2.2 : (self.sceneTier == .dim ? 1.5 : 1.0)
-                let neededISO = Float(Double(curISO) * (curD / max(1e-4, targetShutter)) * evBoost)
-                let clampedISO = max(dev.activeFormat.minISO, min(min(dev.activeFormat.maxISO, isTripod ? 1600 : 3200), neededISO))
-                let dur = CMTimeMakeWithSeconds(targetShutter, preferredTimescale: 1_000_000)
-                dev.setExposureModeCustom(duration: dur, iso: clampedISO, completionHandler: nil)
-            }
-            dev.unlockForConfiguration()
-        }
-    }
-
-    private func finishNightCapture() {
-        guard nightActive else { return }
-        nightActive = false
-        let acc = nightAccumulator
-        nightAccumulator = nil
-        let params = renderParams
-        let exif = currentLiveExif()
-
-        // Immediately restore continuous AE/AF/WB for the live viewfinder
-        restoreAutoExposureAfterLongCapture()
-
-        DispatchQueue.main.async {
-            self.captureStageLabel = "NIGHT · Local Tone Mapping"
-            self.captureProgress = 0.78
+            self.captureProgress = 0.04
+            self.captureStageLabel = isTripod ? "NIGHT · Tripod OIS Burst" : "NIGHT · OIS Multi-Frame Stack"
+            AudioHapticsEngine.shared.playShutter(isCurtain: true, isX2D: !params.body.isXPan)
         }
 
         Task {
-            // CRITICAL: Wait until ALL queued Vision-aligned addFrame() blocks have completed before finalizing!
-            await drainProcessQueue()
+            // Brief settle for custom slow shutter to lock in cleanly
+            try? await Task.sleep(nanoseconds: 160_000_000)
+
+            var stillFrames: [CIImage] = []
+            var capturedExif = self.currentLiveExif()
+            let startTime = CFAbsoluteTimeGetCurrent()
+
+            for i in 0..<targetFrameCount {
+                guard self.nightActive else { break }
+                if let (img, exif, _) = try? await self.captureStillPhoto(
+                    wantRaw: false,
+                    preferBayerOnly: false,
+                    useMaxResolution: false,
+                    preferSpeed: true
+                ), let ci = CIImage(image: img) {
+                    if i == 0 { capturedExif = exif }
+                    let cropped = ImagePipeline.shared.cropToBody(ci, body: params.body)
+                    stillFrames.append(cropped)
+                }
+
+                let elapsed = CFAbsoluteTimeGetCurrent() - startTime
+                let rem = max(0, secs - elapsed)
+                let progress = min(0.68, 0.68 * Double(i + 1) / Double(targetFrameCount))
+                let capturedCount = stillFrames.count
+                await MainActor.run {
+                    self.nightFramesCount = capturedCount
+                    self.nightRemainingSec = rem
+                    self.captureProgress = progress
+                    AudioHapticsEngine.shared.hapticLight()
+                }
+
+                // Pace burst cleanly across the requested nightSeconds without rushing or stalling
+                let idealElapsed = secs * Double(i + 1) / Double(targetFrameCount + 1)
+                if idealElapsed > elapsed + 0.04 {
+                    let waitNs = UInt64(min(0.45, idealElapsed - elapsed) * 1_000_000_000)
+                    try? await Task.sleep(nanoseconds: waitNs)
+                }
+            }
+
+            // Capture 1 short-exposure highlight anchor frame (-2 EV shutter) to protect streetlights & neon!
+            var highlightAnchor: CIImage? = nil
+            if self.nightActive && !stillFrames.isEmpty {
+                self.engageShortHighlightShutterForNight()
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                if let (hImg, _, _) = try? await self.captureStillPhoto(
+                    wantRaw: false,
+                    preferBayerOnly: false,
+                    useMaxResolution: false,
+                    preferSpeed: true
+                ), let hCI = CIImage(image: hImg) {
+                    highlightAnchor = ImagePipeline.shared.cropToBody(hCI, body: params.body)
+                }
+            }
+
+            self.nightActive = false
+            self.restoreAutoExposureAfterLongCapture()
+
+            await MainActor.run {
+                self.captureStageLabel = "NIGHT · Homography Align & Fuse"
+                self.captureProgress = 0.74
+                self.nightRemainingSec = 0
+            }
+
+            let framesToMerge = stillFrames
+            let hiFrame = highlightAnchor
+            let exifFinal = capturedExif
 
             let finalResult = await Task.detached(priority: .userInitiated) { () -> (UIImage?, Int) in
-                guard let accumulator = acc, let merged = accumulator.finalize() else { return (nil, 0) }
+                guard !framesToMerge.isEmpty else { return (nil, 0) }
+                // 1. Pick the SHARPEST still as the alignment anchor (beats shutter-press shake on frame 0!)
+                let scored = framesToMerge.enumerated().map { (idx, ci) in
+                    (idx, ci, LunaNightAccumulator.sharpnessScore(of: ci))
+                }
+                let sorted = scored.sorted { $0.2 > $1.2 }
+
+                let acc = LunaNightAccumulator(width: dim.w, height: dim.h)
+                for (_, ci, _) in sorted {
+                    acc.addFrame(ci, isTripod: isTripod)
+                }
+                if let hi = hiFrame {
+                    acc.mergeHighlightAnchor(hi, isTripod: isTripod)
+                }
+
+                guard let merged = acc.finalize() else { return (nil, 0) }
                 var p = params
                 p.sceneTier = .dark
                 p.lunaBadgeText = "LUNA. Night"
                 let rendered = ImagePipeline.shared.renderFull(
                     image: merged,
                     params: p,
-                    exif: exif,
-                    applyCrop: true,
+                    exif: exifFinal,
+                    applyCrop: false,
                     applyFrame: p.autoFrame
                 )
-                return (rendered, accumulator.frameCount)
+                return (rendered, acc.frameCount)
             }.value
 
             if let img = finalResult.0 {
                 let entry = LutCatalog.shared.byKey(params.filterKey)
-                _ = try? await ImagePipeline.shared.saveToPhotos(image: img, exif: exif, filterName: "\(entry.name) Night")
+                _ = try? await ImagePipeline.shared.saveToPhotos(image: img, exif: exifFinal, filterName: "\(entry.name) Night")
                 await MainActor.run {
                     self.lastSavedThumbnail = img
                     self.lastCapturedFull = img
-                    self.lastCapturedExif = exif
-                    self.lastErrorToast = "Night Stack: \(finalResult.1) aligned frames merged"
+                    self.lastCapturedExif = exifFinal
+                    self.lastErrorToast = "Night Stack: \(finalResult.1) OIS stills aligned & fused"
                     AudioHapticsEngine.shared.hapticHeavy()
                 }
             }
@@ -1442,6 +1476,50 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                 self.captureProgress = 1.0
             }
         }
+    }
+
+    private func engageSlowShutterForNight(isTripod: Bool) {
+        sessionQueue.async { [weak self] in
+            guard let self = self, let dev = self.currentDevice else { return }
+            try? dev.lockForConfiguration()
+            if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+            if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+
+            if dev.isExposureModeSupported(.custom) {
+                let minD = CMTimeGetSeconds(dev.activeFormat.minExposureDuration)
+                let maxD = CMTimeGetSeconds(dev.activeFormat.maxExposureDuration)
+                let curD = CMTimeGetSeconds(dev.exposureDuration)
+                let curISO = dev.iso
+
+                // OIS-safe slow shutter: handheld 1/10s (100ms) keeps individual stills crisp; tripod up to 1/2s!
+                let targetShutter = min(maxD, max(minD, isTripod ? 0.45 : 0.10))
+                let evBoost: Double = (self.sceneTier == .dark) ? 1.85 : (self.sceneTier == .dim ? 1.35 : 1.0)
+                let neededISO = Float(Double(curISO) * (curD / max(1e-4, targetShutter)) * evBoost)
+                let clampedISO = max(dev.activeFormat.minISO, min(min(dev.activeFormat.maxISO, isTripod ? 1200 : 2400), neededISO))
+                let dur = CMTimeMakeWithSeconds(targetShutter, preferredTimescale: 1_000_000)
+                dev.setExposureModeCustom(duration: dur, iso: clampedISO, completionHandler: nil)
+            }
+            dev.unlockForConfiguration()
+        }
+    }
+
+    private func engageShortHighlightShutterForNight() {
+        sessionQueue.async { [weak self] in
+            guard let self = self, let dev = self.currentDevice else { return }
+            try? dev.lockForConfiguration()
+            if dev.isExposureModeSupported(.custom) {
+                let minD = CMTimeGetSeconds(dev.activeFormat.minExposureDuration)
+                let curD = CMTimeGetSeconds(dev.exposureDuration)
+                let shortD = max(minD, curD * 0.25)
+                let dur = CMTimeMakeWithSeconds(shortD, preferredTimescale: 1_000_000)
+                dev.setExposureModeCustom(duration: dur, iso: dev.iso, completionHandler: nil)
+            }
+            dev.unlockForConfiguration()
+        }
+    }
+
+    private func finishNightCapture() {
+        nightActive = false
     }
 
     // MARK: - Smart Long Exposure (Auto Smart / Light Trails / Silky Motion + Duration Presets + Handheld Stabilization)
@@ -1720,7 +1798,8 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
     private func captureStillPhoto(
         wantRaw: Bool,
         preferBayerOnly: Bool = false,
-        useMaxResolution: Bool = false
+        useMaxResolution: Bool = false,
+        preferSpeed: Bool = false
     ) async throws -> (UIImage, ExifMetadata, Data?) {
         try await withCheckedThrowingContinuation { cont in
             self.sessionQueue.async { [weak self] in
@@ -1733,18 +1812,32 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                 self.pendingJpegData = nil
 
                 let rawFormats = self.photoOutput.availableRawPhotoPixelFormatTypes
+                let devZoom = self.currentDevice?.videoZoomFactor ?? 1.0
+                let connScale = self.photoOutput.connection(with: .video)?.videoScaleAndCropFactor ?? 1.0
+                // Apple AVFoundation strictly throws NSInvalidArgumentException if Bayer RAW is requested while zoomed!
+                let canUseBayerRaw = (devZoom <= 1.001 && connScale <= 1.001)
+
                 var chosenRaw: OSType? = nil
                 if wantRaw && !rawFormats.isEmpty {
+                    let bayerFmt = canUseBayerRaw ? rawFormats.first(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }) : nil
+                    let proRawFmt = rawFormats.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) })
                     if preferBayerOnly {
-                        // Process Zero: strictly prefer true unprocessed Bayer sensor RAW over Apple ProRAW!
-                        chosenRaw = rawFormats.first(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) })
-                            ?? rawFormats.first
+                        // Process Zero: strictly prefer true unprocessed Bayer sensor RAW (at 1.0x zoom), else ProRAW Linear DNG!
+                        chosenRaw = bayerFmt ?? proRawFmt
                     } else {
-                        // RAW 1x HDR+ & HQ RAW: prefer ProRAW Linear DNG if supported, otherwise Bayer RAW
-                        chosenRaw = rawFormats.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) })
-                            ?? rawFormats.first
+                        // RAW 1x HDR+ & HQ RAW: prefer ProRAW Linear DNG if supported, otherwise Bayer RAW (if 1.0x zoom)
+                        chosenRaw = proRawFmt ?? bayerFmt
                     }
                 }
+
+                let isChosenBayer = chosenRaw.map { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) } ?? false
+                let isChosenProRaw = chosenRaw.map { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) } ?? false
+
+                let maxPrio = self.photoOutput.maxPhotoQualityPrioritization
+                let clampedPrio: AVCapturePhotoOutput.QualityPrioritization = {
+                    let desired: AVCapturePhotoOutput.QualityPrioritization = preferSpeed ? .speed : .quality
+                    return desired.rawValue <= maxPrio.rawValue ? desired : maxPrio
+                }()
 
                 let settings: AVCapturePhotoSettings
                 if let rawType = chosenRaw {
@@ -1752,13 +1845,20 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                         rawPixelFormatType: rawType,
                         processedFormat: [AVVideoCodecKey: AVVideoCodecType.jpeg]
                     )
-                    // Note: Bayer RAW only supports native sensor dimensions; ProRAW can use max dimensions when requested
-                    if useMaxResolution && AVCapturePhotoOutput.isAppleProRAWPixelFormat(rawType) {
-                        settings.maxPhotoDimensions = self.maxSupportedPhotoDims
+                    if isChosenBayer {
+                        // Apple AVFoundation strictly requires .speed and standard 12MP sensor dimensions for Bayer RAW!
+                        settings.photoQualityPrioritization = .speed
+                        settings.maxPhotoDimensions = self.standardPhotoDims
+                    } else if isChosenProRaw {
+                        settings.maxPhotoDimensions = useMaxResolution ? self.maxSupportedPhotoDims : self.standardPhotoDims
+                        settings.photoQualityPrioritization = clampedPrio
+                    } else {
+                        settings.photoQualityPrioritization = .speed
                     }
                 } else {
                     settings = AVCapturePhotoSettings()
                     settings.maxPhotoDimensions = useMaxResolution ? self.maxSupportedPhotoDims : self.standardPhotoDims
+                    settings.photoQualityPrioritization = clampedPrio
                 }
 
                 if self.photoOutput.supportedFlashModes.contains(.on) && self.flashMode == 1 {
@@ -1766,7 +1866,6 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable {
                 } else {
                     settings.flashMode = .off
                 }
-                settings.photoQualityPrioritization = .quality
                 self.photoOutput.capturePhoto(with: settings, delegate: self)
             }
         }
