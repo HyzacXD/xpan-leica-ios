@@ -1,0 +1,119 @@
+{
+  "name": "XPan Leica Repository",
+  "identifier": "com.xpanleica.repo",
+  "subtitle": "Official XPan Leica iOS Releases",
+  "description": "Official Feather, AltStore, and SideStore source for XPan Leica iOS. Automatically updated from GitHub Releases for effortless signing and updates.",
+  "iconURL": "https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/Resources/AppIcon.png",
+  "website": "https://github.com/HyzacXD/xpan-leica-ios",
+  "tintColor": "#E30613",
+  "featuredApps": [
+    "com.xpanleica.camera"
+  ],
+  "apps": [
+    {
+      "name": "XPan Leica",
+      "bundleIdentifier": "com.xpanleica.camera",
+      "developerName": "HyzacXD",
+      "subtitle": "Leica Color Science, XPan 65:24 & Process Zero RAW Camera",
+      "localizedDescription": "Native SwiftUI + Metal camera and photo lab for iPhone (iOS 17+) featuring authentic Leica M9/M3 color science, neural m9_distill GPU pipeline, XPan 65:24 panoramic capture, Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure Authentic Lighting, OIS Homography Night Mode stacking, Smart Long Exposure, 48MP Ultra Pixel, 251 curated LUTs & looks, and 24 Leica & XPan frames.",
+      "iconURL": "https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/Resources/AppIcon.png",
+      "tintColor": "#E30613",
+      "category": "photo-video",
+      "beta": false,
+      "version": "1.5.1",
+      "versionDate": "2026-12-14T14:40:35Z",
+      "versionDescription": "What's Fixed & Upgraded in v1.5.1 (Build 7)\n\n1. Fixed Process Zero Instant Crash\n• Root cause: Apple AVFoundation strictly throws NSInvalidArgumentException when capturing Bayer RAW with photoQualityPrioritization > .speed, maxPhotoDimensions above 12MP native Bayer sensor dims, or digital zoom > 1.0x.\n• Fix: captureStillPhoto now enforces .speed prioritization and native 12MP sensor dimensions for Bayer RAW, checks videoZoomFactor == 1.0 & videoScaleAndCropFactor == 1.0, and falls back cleanly to Apple ProRAW Linear DNG if zoomed in.\n\n2. True DSLR Fixed-Exposure Authentic Lighting (LIGHT)\n• Rebuilt DslrAuthenticLightingEngine as a dedicated Metal GPU optical de-HDR kernel running identically on both live 60fps viewfinder and full-resolution capture:\n  • De-HDR deep velvety shadows: Natural black anchor & optical toe (no flat smartphone shadow-lifting).\n  • Sculpted DSLR S-Curve: Steep fixed-exposure midtone contrast (1.24–1.32) with crisp, glowing highlight rolloff above 0.78.\n  • Linear-light cosine⁴ optical falloff: Directional lens light falloff paired with Vision person-masked background separation and subtractive shadow color density.\n\n3. Major Night Mode Stacking Upgrade\n• Replaced 8-bit 1080p video frame scraping with a real OIS-stabilized full-resolution still burst (6–16 OIS stills at OIS-safe 1/10s handheld / 1/2s tripod) plus a short-exposure highlight anchor (-2 EV shutter) to protect neon signs & streetlights.\n• Sharpest-frame anchor selection: Scores sharpness across all burst frames and aligns to the sharpest frame (eliminating shutter-press shake on frame 0).\n• Full 3×3 Homography Alignment: Upgraded to VNHomographicImageRegistrationRequest + CIPerspectiveTransform (handling handheld roll, pitch, yaw, and shift across the entire frame).\n• Cleaner high-res linear fusion: Higher-res 2268×3024 (or 2925×1080 XPan) fusion with tighter deep-black anchoring (targetKey = 0.068, max gain 6.5×) and Quality80 ChromaPass/LowLightPass sky denoise.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5.1/XPan-Leica-iOS-1.5.1.ipa",
+      "size": 20450902,
+      "versions": [
+        {
+          "version": "1.5.1",
+          "date": "2026-12-14T14:40:35Z",
+          "localizedDescription": "What's Fixed & Upgraded in v1.5.1 (Build 7)\n\n1. Fixed Process Zero Instant Crash\n• Root cause: Apple AVFoundation strictly throws NSInvalidArgumentException when capturing Bayer RAW with photoQualityPrioritization > .speed, maxPhotoDimensions above 12MP native Bayer sensor dims, or digital zoom > 1.0x.\n• Fix: captureStillPhoto now enforces .speed prioritization and native 12MP sensor dimensions for Bayer RAW, checks videoZoomFactor == 1.0 & videoScaleAndCropFactor == 1.0, and falls back cleanly to Apple ProRAW Linear DNG if zoomed in.\n\n2. True DSLR Fixed-Exposure Authentic Lighting (LIGHT)\n• Rebuilt DslrAuthenticLightingEngine as a dedicated Metal GPU optical de-HDR kernel running identically on both live 60fps viewfinder and full-resolution capture:\n  • De-HDR deep velvety shadows: Natural black anchor & optical toe (no flat smartphone shadow-lifting).\n  • Sculpted DSLR S-Curve: Steep fixed-exposure midtone contrast (1.24–1.32) with crisp, glowing highlight rolloff above 0.78.\n  • Linear-light cosine⁴ optical falloff: Directional lens light falloff paired with Vision person-masked background separation and subtractive shadow color density.\n\n3. Major Night Mode Stacking Upgrade\n• Replaced 8-bit 1080p video frame scraping with a real OIS-stabilized full-resolution still burst (6–16 OIS stills at OIS-safe 1/10s handheld / 1/2s tripod) plus a short-exposure highlight anchor (-2 EV shutter) to protect neon signs & streetlights.\n• Sharpest-frame anchor selection: Scores sharpness across all burst frames and aligns to the sharpest frame (eliminating shutter-press shake on frame 0).\n• Full 3×3 Homography Alignment: Upgraded to VNHomographicImageRegistrationRequest + CIPerspectiveTransform (handling handheld roll, pitch, yaw, and shift across the entire frame).\n• Cleaner high-res linear fusion: Higher-res 2268×3024 (or 2925×1080 XPan) fusion with tighter deep-black anchoring (targetKey = 0.068, max gain 6.5×) and Quality80 ChromaPass/LowLightPass sky denoise.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5.1/XPan-Leica-iOS-1.5.1.ipa",
+          "size": 20450902,
+          "minOSVersion": "17.0",
+          "buildVersion": "7"
+        },
+        {
+          "version": "1.5",
+          "date": "2026-12-14T14:26:56Z",
+          "localizedDescription": "What's New in v1.5 (Build 6)\n\nCritical Fixes\n• Fixed Upside-Down Camera Bug (Startup & AI Scenes): Corrected CoreImage ↔ Metal top-left/bottom-left coordinate mismatch in both FastMetalPreviewView (CIRenderDestination.isFlipped = true) and LeicaApkEngine.renderCIImageToTexture (paired with .oriented(.downMirrored)). Startup, AI Scenes, Leica Neural, and saved captures are now 100% upright.\n• Eliminated Double Madrid Finish: Unified Stage-5 frag_madrid.c vignette/grain so stacking a Leica Neural look with Global Leica Style or Authentic Lighting never double-applies Madrid.\n\nVerbatim leica.apk Engine Ports (Zero Shortcuts)\n• Exact FilmTone (classes11.dex): Decompiled verbatim filmDenoise, filmDetailStrength, filmGamma, and filmWhitePoint formulas.\n• Exact LeicaDaylight (classes13.dex): Full per-pixel luminance-preserved warmth ramps, skin/foliage/sky guards, CCT neutral tint (0.196309), and midtone density sculpt on both live preview and capture.\n• Aspect-Preserving m9_distill + Two-Stage Resize: fit() 16-aligned aspect buckets cached per shape in MPSGraph, exact two-stage bilinear Resize (H/16 → H/4 → H), and synchronous first-frame warm-up so frame #1 is never unstyled.\n• Authentic M3Mono Silver-Halide (classes24.dex): Genuine panchromatic orange-filter mix (0.54R + 0.40G + 0.06B), exact 256-step S-curve, 1400px bilinear xorshift32 grain lattice, and leica_filter_param_m3.bin.\n• StockShading & LeicaParams (.bin): Byte-exact parser for leica_filter_param_m9_snapshot.bin (114 LUTs + 55 shading tables) & leica_filter_param_m3.bin + bit-exact m9::leicaPixel 8-float sigmoid optical shading Metal shader.\n• SceneColorTransfer (LCT1) & M9ReferenceTone: Exact scene-transfer.bin + leica-color-v3.rgb (5×33³) on-the-fly adaptive 33³ LUT builder.\n• CameraLook ToneCatalog + ToneMath.film + NightHighlights.shoulder: All 23 cl_* looks now run their exact piecewise curves, clarity, vignette, 3-band grain, and highlight shoulder (0.72 + 0.28u/(1+0.32u)).\n• quality80 + Lm9Stats + LeicaQuality Vision Mask: Co/Cg ChromaPass, LowLightPass, Lm9Stats bucket balance, and Apple Vision VNGeneratePersonSegmentationRequest subject light & skin protection.\n• Tier 2 IPE/AE & HDR Gainmap: Metadata-routed ipe_tables.json (gamma152 + cc15) & ae_m9.json stylization tables, plus Apple kCGImageAuxiliaryDataTypeHDRGainMap retention on export.\n\nDedicated Authentic Lighting Toggle & Reorganized Filter UI\n• Top-Bar LIGHT Toggle: 1-tap Authentic Lighting running FilmInput center micro-illumination + LCT1 transfer + LeicaDaylight + StockShading + NightHighlights + Vision person-masked subject lighting.\n• Top 5 Quick Strip & Look Library Submenu: Main camera filter drawer now stays compact with Original + your Top 5 pinned favorites + 2D Palette Pad + Strength slider; all 251 looks are cleanly organized into 6 curated Collections inside the dedicated Look Library submenu with live search and 1-tap ★ pinning.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5/XPan-Leica-iOS-1.5.ipa",
+          "size": 20425804,
+          "minOSVersion": "17.0",
+          "buildVersion": "6"
+        },
+        {
+          "version": "1.4",
+          "date": "2026-12-14T10:19:34Z",
+          "localizedDescription": "What's New in v1.4 (Build 5)\n\nGenuine leica.apk Neural & Shader Pipeline (Replaces LUNA AI)\n• MPSGraph m9_distill Neural Engine: Runs the real 655KB 12-conv m9_distill.onnx network from leica.apk natively on Apple GPU (spatial 3×4 affine color transform + lighting residual) with full-resolution Metal apply and non-blocking 60fps preview.\n• Verbatim FilmInput Metal Shader: Exact 5×5 bilateral + 9×9 joint-bilateral denoise, white-point stretch, center illumination boost, ISO-bucketed FilmTone gamma, and neutral/skin-protected WB.\n• Exact B43Tone 17³ LUT: Extracted directly from libb43tone.so .rodata.\n• LeicaDaylight Warmth Ramp & Verbatim MadridShader: Exact frag_madrid.c optical density vignette (1 / pow(100, 1 - Y)) and 6-tap hash grain.\n• New Leica Neural Looks: Leica M9 Legendary, Leica M9 Vibrant, and Leica M3 Monopan.\n\nCapture Engines (Default: Hardware ISP)\n• Hardware ISP (Default): Pure Apple Photonic Engine / Deep Fusion + Leica/LUT color science with zero redundant post-ISP double-denoise/double-sharpen.\n• RAW 1× HDR+: True 16-bit linear CIRAWFilter development with highlight recovery and shadow latitude.\n• Process Zero (RAW): Explicitly captures unprocessed Bayer RAW (isBayerRAWPixelFormat) with CIRAWFilter NR, sharpening, detail, contrast, and local tone mapping all zeroed out.\n\nComputational Modes Refactored\n• Night Mode: Real hardware slow-shutter exposure (handheld up to 1/6s, tripod up to 1/2s), Apple Vision sub-pixel frame alignment, Immerkær noise-sigma anti-ghosting linear accumulation, clean queue drain, and local-bilateral log-luminance tone mapping.\n• Smart Long Exposure: HUD sub-mode switcher (AUTO / TRAILS / SILKY), duration presets (BULB / 2s / 4s / 8s / 15s / 30s), locked AE/WB with smooth slowed shutter, and Vision handheld stabilization.\n• HQ / HQ RAW / Ultra Pixel: Dedicated [ HQ | HQ RAW | ULTRA PIXEL ] HUD pill bar:\n  • HQ: Vision-aligned multi-frame anti-ghost linear merge.\n  • HQ RAW: Multi-frame 16-bit CIRAWFilter DNG development + aligned merge + saved DNG.\n  • Ultra Pixel: Unlocks native 48MP (maxPhotoDimensions) on Pro sensors + Vision sub-pixel super-resolution.\n\nTop-Bar Leica Style & Authentic leica.apk Frames\n• Top-Bar Leica Style Toggle: Moved to the top bar as standard (LEICA / AUTH / VIB), powered by real leica.apk CV-Style LUTs (cv_bixi_common / cv_bixi_night, n_vib_p, n_tone_p) + MadridShader density vignette.\n• Refined Leica Frames: Rebuilt using official lg1056_regular.otf geometric font, crisp leica.apk badges & 5 Leica lens marks (Summilux, Noctilux, Summicron, Thambar, Anamorphic), exact 1080dp layout proportions, and restrained non-tacky typography.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.4/XPan-Leica-iOS-1.4.ipa",
+          "size": 17099462,
+          "minOSVersion": "17.0",
+          "buildVersion": "5"
+        },
+        {
+          "version": "1.3",
+          "date": "2026-12-13T15:08:24Z",
+          "localizedDescription": "Release v1.3 (Build 4): GCam vertical portrait UI, 251 LUTs & LUNA.4I neural AI with grouped sections & favorites, 24 Leica & XPan frames with authentic Leica red-dot badge, forced physical Telephoto, manual Macro toggle, curved semicircle arc zoom wheel, always-on AF-C with tap-and-hold AE/AF LOCK, NV12 60fps Metal preview, and vertically formatted cutscenes.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.3/XPan-Leica-iOS-1.3.ipa",
+          "size": 15856061,
+          "minOSVersion": "17.0",
+          "buildVersion": "4"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "XPan Leica uses the camera to capture XPan 65:24, 4:3, HQ, RAW, Night, Long Exposure, and Live Art photos.",
+          "NSPhotoLibraryUsageDescription": "XPan Leica reads photos from your library so you can apply Leica, Hasselblad, Film, and LUNA.4I color grading and frames.",
+          "NSPhotoLibraryAddUsageDescription": "XPan Leica saves full-resolution photos, DNG RAW files, and framed prints to your Photos library with EXIF metadata preserved.",
+          "NSMotionUsageDescription": "XPan Leica uses motion sensors for the electronic spirit level, tripod stability detection in LUNA Night, and guided XPan Panorama stitching."
+        }
+      }
+    }
+  ],
+  "news": [
+    {
+      "title": "XPan Leica iOS v1.5.1 (Build 7)",
+      "identifier": "xpan-leica-release-v1.5.1",
+      "caption": "Fixed Process Zero Instant Crash • True DSLR Fixed-Exposure Authentic Lighting (LIGHT) • Major Night Mode Stacking Upgrade",
+      "tintColor": "#E30613",
+      "date": "2026-12-14T14:40:35Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.1",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
+      "title": "XPan Leica iOS v1.5 (Build 6)",
+      "identifier": "xpan-leica-release-v1.5",
+      "caption": "Critical Fixes • Verbatim leica.apk Engine Ports (Zero Shortcuts) • Dedicated Authentic Lighting Toggle & Reorganized Filter UI",
+      "tintColor": "#E30613",
+      "date": "2026-12-14T14:26:56Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5",
+      "appID": "com.xpanleica.camera",
+      "notify": false
+    },
+    {
+      "title": "XPan Leica iOS v1.4 (Build 5)",
+      "identifier": "xpan-leica-release-v1.4",
+      "caption": "Genuine leica.apk Neural & Shader Pipeline (Replaces LUNA AI) • Capture Engines (Default: Hardware ISP) • Computational Modes Refactored • Top-Bar Leica Style & Authentic leica.apk Frames",
+      "tintColor": "#E30613",
+      "date": "2026-12-14T10:19:34Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.4",
+      "appID": "com.xpanleica.camera",
+      "notify": false
+    },
+    {
+      "title": "XPan Leica iOS v1.3 (Build 4)",
+      "identifier": "xpan-leica-release-v1.3",
+      "caption": "Release v1.3 (Build 4): GCam vertical portrait UI, 251 LUTs & LUNA.4I neural AI with grouped sections & favorites, 24 Leica & XPan frames with authentic Leica red-dot badge, forced physical Telephoto, manual Macro toggl…",
+      "tintColor": "#E30613",
+      "date": "2026-12-13T15:08:24Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.3",
+      "appID": "com.xpanleica.camera",
+      "notify": false
+    }
+  ]
+}

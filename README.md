@@ -2,6 +2,21 @@
 
 Native SwiftUI + Metal CoreImage + AVFoundation camera and photo lab for iPhone (iOS 17+), built with `xtool`.
 
+## Install & Auto-Update with Feather (AltStore / SideStore)
+
+Add this repository URL in **Feather** (**Sources → `+` → Add Source**) for one-tap downloads, signing, version history, and automatic future updates:
+
+```text
+https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/repo.json
+```
+
+Or open directly on iPhone (Safari):
+- **Feather**: `feather://source/https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/repo.json`
+- **AltStore**: `altstore://source?url=https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/repo.json`
+- **SideStore**: `sidestore://source?url=https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/repo.json`
+
+`repo.json` is automatically updated by GitHub Actions (`.github/workflows/update-feather-repo.yml`) whenever a new GitHub Release is published.
+
 ## Highlights
 - **GCam-Style Vertical Portrait UI** with Dynamic Island clearance, floating EV slider, tap-to-focus, tap-and-hold **AE/AF LOCK**, and always-on continuous **AF-C**.
 - **Forced Physical Telephoto & Manual Macro**: Direct physical lens locking for Ultra-Wide (`0.5×`), Wide (`1×` / `2×`), Telephoto (`3× 77mm` / `5× 120mm`), plus a dedicated manual **Macro** button (zero unwanted auto-macro).

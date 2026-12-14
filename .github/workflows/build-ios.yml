@@ -3,6 +3,11 @@ name: Build iOS IPA (xtool)
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "repo.json"
+      - "README.md"
+      - "scripts/**"
+      - ".github/workflows/update-feather-repo.yml"
   workflow_dispatch:
 
 jobs:

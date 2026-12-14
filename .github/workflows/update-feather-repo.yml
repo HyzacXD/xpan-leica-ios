@@ -1,0 +1,49 @@
+name: Update Feather Repository
+
+on:
+  release:
+    types: [published, edited, deleted, released]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-feather-repo
+  cancel-in-progress: false
+
+jobs:
+  update-repo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Regenerate repo.json from GitHub Releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/generate_repo_json.py
+
+      - name: Commit and push updated repo.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add repo.json
+          if git diff --cached --quiet; then
+            echo "repo.json is already up to date."
+            exit 0
+          fi
+
+          TAG="${{ github.event.release.tag_name }}"
+          if [ -n "$TAG" ]; then
+            MSG="chore(repo): update Feather repo.json for ${TAG} [skip ci]"
+          else
+            MSG="chore(repo): update Feather repo.json [skip ci]"
+          fi
+
+          git commit -m "$MSG"
+          git push origin main
