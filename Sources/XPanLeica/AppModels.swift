@@ -154,18 +154,59 @@ enum LensSwitchFX: Int, CaseIterable, Codable, Identifiable {
 }
 
 enum NormalAlgo: Int, CaseIterable, Codable, Identifiable {
-    case auto = 0
-    case hardware = 1
-    case rawHdr = 2
-    case burstMerge = 3
+    case hardwareIsp = 0
+    case rawHdr = 1
+    case processZero = 2
 
     var id: Int { rawValue }
     var label: String {
         switch self {
-        case .auto: return "Auto (LUNA.4I)"
-        case .hardware: return "Hardware ISP"
+        case .hardwareIsp: return "Hardware ISP"
         case .rawHdr: return "RAW 1× HDR+"
-        case .burstMerge: return "Multi-Frame Burst"
+        case .processZero: return "Process Zero (RAW)"
+        }
+    }
+
+    var shortTag: String {
+        switch self {
+        case .hardwareIsp: return "ISP"
+        case .rawHdr: return "RAW HDR+"
+        case .processZero: return "PROC ZERO"
+        }
+    }
+
+    var descriptionText: String {
+        switch self {
+        case .hardwareIsp:
+            return "Native Apple Photonic Engine & Deep Fusion with Leica/LUT color science. Fastest shutter and cleanest everyday output."
+        case .rawHdr:
+            return "16-bit linear CIRAWFilter development with highlight recovery, shadow latitude, and natural micro-detail."
+        case .processZero:
+            return "Minimal Bayer RAW development (0 NR, 0 sharpening, 0 local tone mapping) for pure, organic optical sensor rendering."
+        }
+    }
+}
+
+enum LongExposureMode: Int, CaseIterable, Codable, Identifiable {
+    case auto = 0
+    case lightTrails = 1
+    case silkyMotion = 2
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return "AUTO"
+        case .lightTrails: return "TRAILS"
+        case .silkyMotion: return "SILKY"
+        }
+    }
+
+    var fullTitle: String {
+        switch self {
+        case .auto: return "Auto Smart"
+        case .lightTrails: return "Light Trails"
+        case .silkyMotion: return "Silky Motion"
         }
     }
 }
@@ -238,28 +279,28 @@ enum FrameStyle: Int, CaseIterable, Codable, Identifiable {
     var displayName: String {
         switch self {
         case .none: return "No Frame"
-        case .leicaClassicWhite: return "Leica Classic"
-        case .leicaFilmDark: return "Leica Film Dark"
-        case .leicaBlurLight: return "Leica Light Blur"
-        case .leicaBlurDark: return "Leica Dark Blur"
-        case .leicaLimited: return "Leica Limited"
-        case .leicaExifGrid: return "Leica EXIF Grid"
+        case .leicaClassicWhite: return "Leica Classic White"
+        case .leicaFilmDark: return "Leica Classic Dark"
+        case .leicaBlurLight: return "Leica Translucent Light"
+        case .leicaBlurDark: return "Leica Translucent Dark"
+        case .leicaLimited: return "Leica Gallery Mat"
+        case .leicaExifGrid: return "Leica Editorial Bar"
         case .leicaVerticalSide: return "Leica Side Border"
         case .leicaMasterLens: return "Leica Master Lens"
-        case .leicaTopCenter: return "Leica Top Header"
-        case .leicaGoldEdition: return "Leica Gold Edition"
-        case .leicaLiveMoment: return "Leica Live Moment"
+        case .leicaTopCenter: return "Leica Minimal Top"
+        case .leicaGoldEdition: return "Leica Noir Gold"
+        case .leicaLiveMoment: return "Leica Viewfinder"
         case .hasselbladClassic: return "Hasselblad Classic"
         case .xpanGalleryMat: return "XPAN Gallery Mat"
         case .hasselbladStrip: return "Hasselblad Strip"
         case .hasselbladInImage: return "In-Image Device"
         case .hasselbladLogoOnly: return "Create to Inspire"
         case .ambientColorBlur: return "Ambient Color Blur"
-        case .film35mmSprocket: return "35mm Sprocket Film"
-        case .filmTexturedPaper: return "Textured Paper Mat"
-        case .filmFrostedGold: return "Frosted Blur Gold"
-        case .polaroidWhite: return "Polaroid White"
-        case .polaroidBlack: return "Polaroid Black"
+        case .film35mmSprocket: return "35mm Film Strip"
+        case .filmTexturedPaper: return "Archival Paper Mat"
+        case .filmFrostedGold: return "Frosted Bronze Mat"
+        case .polaroidWhite: return "Instant Print White"
+        case .polaroidBlack: return "Instant Print Dark"
         case .minimalStamp: return "Minimal EXIF Stamp"
         }
     }
@@ -501,6 +542,7 @@ struct RenderParams: Equatable {
     var filterKey: String = "original"
     var filterStrength: Double = 1.0
     var leicaStyle: LeicaGlobalStyle = .off
+    var sceneTier: SceneTier = .daylight
     var palette: PaletteSelection = PaletteSelection()
     var adjust: ColorAdjust = ColorAdjust()
     var body: CaptureBody = .photo43
@@ -529,8 +571,10 @@ final class AppSettings: ObservableObject {
     @Published var captureFX: CaptureFXStyle { didSet { UserDefaults.standard.set(captureFX.rawValue, forKey: "capture_fx") } }
     @Published var shutterSound: ShutterSoundOption { didSet { UserDefaults.standard.set(shutterSound.rawValue, forKey: "shutter_snd") } }
     @Published var lensSwitchFX: LensSwitchFX { didSet { UserDefaults.standard.set(lensSwitchFX.rawValue, forKey: "lens_fx") } }
-    @Published var normalAlgo: NormalAlgo { didSet { UserDefaults.standard.set(normalAlgo.rawValue, forKey: "normal_algo") } }
+    @Published var normalAlgo: NormalAlgo { didSet { UserDefaults.standard.set(normalAlgo.rawValue, forKey: "normal_algo_v2") } }
     @Published var nightSeconds: Int { didSet { UserDefaults.standard.set(nightSeconds, forKey: "night_secs") } }
+    @Published var longExpMode: LongExposureMode { didSet { UserDefaults.standard.set(longExpMode.rawValue, forKey: "long_exp_mode") } }
+    @Published var longExpSeconds: Int { didSet { UserDefaults.standard.set(longExpSeconds, forKey: "long_exp_secs") } }
     @Published var showGrid: Bool { didSet { UserDefaults.standard.set(showGrid, forKey: "show_grid") } }
     @Published var showLevel: Bool { didSet { UserDefaults.standard.set(showLevel, forKey: "show_level") } }
     @Published var saveRawDng: Bool { didSet { UserDefaults.standard.set(saveRawDng, forKey: "save_raw") } }
@@ -544,6 +588,7 @@ final class AppSettings: ObservableObject {
     @Published var masterLensLabel: String { didSet { UserDefaults.standard.set(masterLensLabel, forKey: "master_lens") } }
 
     static let nightDurationSteps = [3, 5, 8, 10]
+    static let longExpDurationSteps = [0, 2, 4, 8, 15, 30] // 0 = BULB (manual stop)
 
     private init() {
         let d = UserDefaults.standard
@@ -554,12 +599,14 @@ final class AppSettings: ObservableObject {
         self.leicaStyle = LeicaGlobalStyle(rawValue: d.integer(forKey: "leica_style")) ?? .off
         self.frameStyle = FrameStyle(rawValue: d.integer(forKey: "frame_style")) ?? .leicaClassicWhite
         self.autoFrame = d.bool(forKey: "auto_frame")
-        self.showLunaLogo = d.object(forKey: "show_luna_logo") as? Bool ?? true
-        self.captureFX = CaptureFXStyle(rawValue: d.integer(forKey: "capture_fx")) ?? .filmDevelop
+        self.showLunaLogo = d.object(forKey: "show_luna_logo_v2") as? Bool ?? false
+        self.captureFX = CaptureFXStyle(rawValue: d.integer(forKey: "capture_fx")) ?? .curtain
         self.shutterSound = ShutterSoundOption(rawValue: d.integer(forKey: "shutter_snd")) ?? .leicaMech
         self.lensSwitchFX = LensSwitchFX(rawValue: d.integer(forKey: "lens_fx")) ?? .zoomBlur
-        self.normalAlgo = NormalAlgo(rawValue: d.integer(forKey: "normal_algo")) ?? .auto
+        self.normalAlgo = NormalAlgo(rawValue: d.integer(forKey: "normal_algo_v2")) ?? .hardwareIsp
         self.nightSeconds = d.object(forKey: "night_secs") as? Int ?? 5
+        self.longExpMode = LongExposureMode(rawValue: d.integer(forKey: "long_exp_mode")) ?? .auto
+        self.longExpSeconds = d.object(forKey: "long_exp_secs") as? Int ?? 0
         self.showGrid = d.object(forKey: "show_grid") as? Bool ?? true
         self.showLevel = d.object(forKey: "show_level") as? Bool ?? true
         self.saveRawDng = d.bool(forKey: "save_raw")
@@ -579,6 +626,19 @@ final class AppSettings: ObservableObject {
         } else {
             nightSeconds = 5
         }
+    }
+
+    func cycleLongExpDuration() {
+        if let idx = Self.longExpDurationSteps.firstIndex(of: longExpSeconds) {
+            longExpSeconds = Self.longExpDurationSteps[(idx + 1) % Self.longExpDurationSteps.count]
+        } else {
+            longExpSeconds = 0
+        }
+    }
+
+    func cycleLongExpMode() {
+        let next = (longExpMode.rawValue + 1) % LongExposureMode.allCases.count
+        longExpMode = LongExposureMode(rawValue: next) ?? .auto
     }
 }
 

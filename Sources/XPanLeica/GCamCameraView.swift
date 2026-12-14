@@ -266,12 +266,12 @@ struct GCamCameraView: View {
         }
     }
 
-    // MARK: - 1. Top Bar (Dynamic Island Clear: Gear · Flash · Format Pill on Left | LUT · Edit on Right)
+    // MARK: - 1. Top Bar (Dynamic Island Clear: Gear · Flash · Format Pill | Leica Style · LUT · Edit)
 
     private var topBar: some View {
         HStack(spacing: 0) {
             // Left cluster: Gear + Flash + Format Pill (clear of Dynamic Island center!)
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 topIconButton(systemName: "gearshape.fill", active: false) {
                     showSettings = true
                 }
@@ -290,13 +290,13 @@ struct GCamCameraView: View {
                 } label: {
                     HStack(spacing: 3) {
                         Text(settings.body.pillLabel)
-                            .font(.system(size: 12.5, weight: .black))
+                            .font(.system(size: 12, weight: .black))
                             .italic()
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: 9, weight: .bold))
                     }
                     .foregroundColor(.white)
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .background(
                         Capsule()
@@ -306,12 +306,43 @@ struct GCamCameraView: View {
                     )
                 }
             }
-            .padding(.leading, 12)
+            .padding(.leading, 10)
 
-            Spacer()
+            Spacer(minLength: 6)
 
-            // Right cluster: LUT + Pro Edit
-            HStack(spacing: 8) {
+            // Right cluster: Leica Style Toggle (Standard Top Bar) + LUT + Pro Edit
+            HStack(spacing: 7) {
+                Button {
+                    AudioHapticsEngine.shared.playFilterTick()
+                    let next = (settings.leicaStyle.rawValue + 1) % LeicaGlobalStyle.allCases.count
+                    settings.leicaStyle = LeicaGlobalStyle(rawValue: next) ?? .off
+                    showToast("Leica Style: \(settings.leicaStyle.label)")
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(settings.leicaStyle == .off ? Color.white.opacity(0.35) : XPanTheme.leicaRed)
+                            .frame(width: 8, height: 8)
+                        Text(settings.leicaStyle == .off ? "LEICA" : settings.leicaStyle.shortLabel)
+                            .font(.system(size: 11, weight: .black))
+                            .tracking(0.4)
+                    }
+                    .foregroundColor(settings.leicaStyle == .off ? .white.opacity(0.82) : .white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7.5)
+                    .background(
+                        settings.leicaStyle == .off
+                            ? Color(white: 0.14).opacity(0.92)
+                            : XPanTheme.leicaRed.opacity(0.26)
+                    )
+                    .overlay(
+                        Capsule().stroke(
+                            settings.leicaStyle == .off ? Color.white.opacity(0.16) : XPanTheme.leicaRed,
+                            lineWidth: settings.leicaStyle == .off ? 1 : 1.4
+                        )
+                    )
+                    .clipShape(Capsule())
+                }
+
                 Button {
                     AudioHapticsEngine.shared.playFilterTick()
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -322,10 +353,10 @@ struct GCamCameraView: View {
                     }
                 } label: {
                     Text("LUT")
-                        .font(.system(size: 12, weight: .heavy))
+                        .font(.system(size: 11.5, weight: .heavy))
                         .foregroundColor(activeFilterEntry.customURL != nil ? .black : .white)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7.5)
                         .background(activeFilterEntry.customURL != nil ? XPanTheme.orange : Color(white: 0.16))
                         .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
                         .clipShape(Capsule())
@@ -339,7 +370,7 @@ struct GCamCameraView: View {
                     }
                 }
             }
-            .padding(.trailing, 12)
+            .padding(.trailing, 10)
         }
         .frame(height: 46)
     }
@@ -362,145 +393,219 @@ struct GCamCameraView: View {
         }
     }
 
-    // MARK: - 2. Status Badge Strip (LED · Night Secs · Self-Timer · LUNA Tier)
+    // MARK: - 2. Status Badge Strip (LED · Active Engine · Mode Controls · AE/AF Lock)
 
     private var statusBadgeStrip: some View {
-        HStack(spacing: 8) {
-            // Processing LED
-            Circle()
-                .fill(camera.isCapturing ? Color.red : Color.green.opacity(0.75))
-                .frame(width: 8, height: 8)
-                .shadow(color: camera.isCapturing ? .red : .green, radius: 4)
-                .padding(.leading, 14)
+        VStack(spacing: 6) {
+            HStack(spacing: 7) {
+                // Processing LED
+                Circle()
+                    .fill(camera.isCapturing ? Color.red : Color.green.opacity(0.75))
+                    .frame(width: 8, height: 8)
+                    .shadow(color: camera.isCapturing ? .red : .green, radius: 4)
+                    .padding(.leading, 14)
 
-            // Live LUNA.4I Scene Tier + AF-C / AE/AF Lock + Leica Style pill
-            HStack(spacing: 5) {
-                Text("LUNA.4I")
-                    .font(.system(size: 9.5, weight: .black))
-                    .foregroundColor(XPanTheme.orange)
-                Text("· \(camera.sceneTier.label)")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.8))
-                Text("· \(camera.isAeAfLocked ? "LOCK" : "AF-C")")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundColor(camera.isAeAfLocked ? XPanTheme.amber : Color(red: 0.486, green: 1.0, blue: 0.541))
-                if settings.leicaStyle != .off {
-                    Text("· \(settings.leicaStyle.shortLabel)")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundColor(XPanTheme.leicaRed)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Color.black.opacity(0.55))
-            .clipShape(Capsule())
-
-            // AE/AF LOCK Interactive Unlock Pill (tapping resumes AF-C immediately)
-            if camera.isAeAfLocked {
-                Button {
-                    camera.resumeContinuousAF()
-                    focusPoint = nil
-                    AudioHapticsEngine.shared.hapticLight()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 9.5))
-                        Text("AE/AF LOCK")
-                            .font(.system(size: 10, weight: .black))
-                    }
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(XPanTheme.amber)
-                    .clipShape(Capsule())
-                }
-            }
-
-            // Macro Mode Active Indicator Pill
-            if camera.macroModeEnabled {
-                Button {
-                    camera.toggleMacroMode()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "camera.macro")
-                            .font(.system(size: 10, weight: .bold))
-                        Text("MACRO")
-                            .font(.system(size: 9.5, weight: .black))
-                    }
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(XPanTheme.amber)
-                    .clipShape(Capsule())
-                }
-            }
-
-            // Night duration pill (3s/5s/8s/10s)
-            if activeMode == .night {
+                // Interactive Capture Engine Pill (cycles Hardware ISP -> RAW 1x HDR+ -> Process Zero)
                 Button {
                     AudioHapticsEngine.shared.playFilterTick()
-                    settings.cycleNightDuration()
+                    let next = (settings.normalAlgo.rawValue + 1) % NormalAlgo.allCases.count
+                    settings.normalAlgo = NormalAlgo(rawValue: next) ?? .hardwareIsp
+                    showToast("Capture Engine: \(settings.normalAlgo.label)")
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "moon.fill")
-                            .font(.system(size: 10))
-                        Text("\(settings.nightSeconds)s")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    HStack(spacing: 5) {
+                        Text(settings.normalAlgo.shortTag)
+                            .font(.system(size: 9.5, weight: .black))
+                            .foregroundColor(settings.normalAlgo == .processZero ? XPanTheme.amber : XPanTheme.orange)
+                        Text("· \(camera.sceneTier.label)")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.8))
+                        Text("· \(camera.isAeAfLocked ? "LOCK" : "AF-C")")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(camera.isAeAfLocked ? XPanTheme.amber : Color(red: 0.486, green: 1.0, blue: 0.541))
                     }
-                    .foregroundColor(.black)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(XPanTheme.amber)
+                    .background(Color.black.opacity(0.58))
                     .clipShape(Capsule())
                 }
-            }
+                .buttonStyle(.plain)
 
-            // Self-Timer countdown pill
-            if selfTimerEnabled {
-                Text(String(format: "%.2fs", selfTimerRunning ? selfTimerCountdown : selfTimerWindSec))
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(XPanTheme.introRed.opacity(0.88))
-                    .clipShape(Capsule())
-            }
-
-            // Double exposure ghost indicator
-            if activeMode == .doubleExp && camera.doubleExpFirstShot != nil {
-                Button {
-                    camera.clearDoubleExposure()
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("2× SHOT 2")
-                            .font(.system(size: 10, weight: .bold))
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
+                // AE/AF LOCK Interactive Unlock Pill (tapping resumes AF-C immediately)
+                if camera.isAeAfLocked {
+                    Button {
+                        camera.resumeContinuousAF()
+                        focusPoint = nil
+                        AudioHapticsEngine.shared.hapticLight()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 9.5))
+                            Text("AE/AF LOCK")
+                                .font(.system(size: 10, weight: .black))
+                        }
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(XPanTheme.amber)
+                        .clipShape(Capsule())
                     }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(XPanTheme.orange)
-                    .clipShape(Capsule())
                 }
-            }
 
-            Spacer()
-
-            // Active Frame indicator badge
-            if settings.autoFrame && settings.frameStyle != .none {
-                Button { showFramePicker = true } label: {
-                    Text(settings.frameStyle.shortTag)
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundColor(.white)
+                // Macro Mode Active Indicator Pill
+                if camera.macroModeEnabled {
+                    Button {
+                        camera.toggleMacroMode()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "camera.macro")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("MACRO")
+                                .font(.system(size: 9.5, weight: .black))
+                        }
+                        .foregroundColor(.black)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.16))
+                        .background(XPanTheme.amber)
+                        .clipShape(Capsule())
+                    }
+                }
+
+                // Night duration pill (3s/5s/8s/10s)
+                if activeMode == .night {
+                    Button {
+                        AudioHapticsEngine.shared.playFilterTick()
+                        settings.cycleNightDuration()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "moon.fill")
+                                .font(.system(size: 10))
+                            Text("\(settings.nightSeconds)s")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        }
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(XPanTheme.amber)
+                        .clipShape(Capsule())
+                    }
+                }
+
+                // Smart Long Exposure sub-mode & duration pills (AUTO/TRAILS/SILKY + BULB/2s/4s/8s/15s/30s)
+                if activeMode == .longExp && !camera.isCapturing {
+                    Button {
+                        AudioHapticsEngine.shared.playFilterTick()
+                        settings.cycleLongExpMode()
+                        showToast("Long Exposure: \(settings.longExpMode.fullTitle)")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "rays")
+                                .font(.system(size: 10, weight: .bold))
+                            Text(settings.longExpMode.label)
+                                .font(.system(size: 10, weight: .black))
+                        }
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(XPanTheme.orange)
+                        .clipShape(Capsule())
+                    }
+
+                    Button {
+                        AudioHapticsEngine.shared.playFilterTick()
+                        settings.cycleLongExpDuration()
+                    } label: {
+                        Text(settings.longExpSeconds == 0 ? "BULB" : "\(settings.longExpSeconds)s")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(XPanTheme.amber)
+                            .clipShape(Capsule())
+                    }
+                }
+
+                // Self-Timer countdown pill
+                if selfTimerEnabled {
+                    Text(String(format: "%.2fs", selfTimerRunning ? selfTimerCountdown : selfTimerWindSec))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(XPanTheme.introRed.opacity(0.88))
                         .clipShape(Capsule())
                 }
-                .padding(.trailing, 12)
+
+                // Double exposure ghost indicator
+                if activeMode == .doubleExp && camera.doubleExpFirstShot != nil {
+                    Button {
+                        camera.clearDoubleExposure()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("2× SHOT 2")
+                                .font(.system(size: 10, weight: .bold))
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(XPanTheme.orange)
+                        .clipShape(Capsule())
+                    }
+                }
+
+                Spacer()
+
+                // Active Frame indicator badge
+                if settings.autoFrame && settings.frameStyle != .none {
+                    Button { showFramePicker = true } label: {
+                        Text(settings.frameStyle.shortTag)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.16))
+                            .clipShape(Capsule())
+                    }
+                    .padding(.trailing, 12)
+                }
+            }
+
+            // Dedicated Sub-Mode Switcher for HQ / HQ RAW / Ultra Pixel so each is distinct and 1-tap selectable!
+            if (activeMode == .hq || activeMode == .hqRaw || activeMode == .up) && !camera.isCapturing {
+                HStack(spacing: 4) {
+                    hqSubModePill("HQ", detail: "Multi-Frame", mode: .hq)
+                    hqSubModePill("HQ RAW", detail: camera.rawAvailableOnActiveLens ? "16-bit DNG" : "No RAW", mode: .hqRaw)
+                    hqSubModePill("ULTRA PIXEL", detail: camera.activeMaxPhotoMP >= 40 ? "\(camera.activeMaxPhotoMP)MP" : "2× SR", mode: .up)
+                }
+                .padding(3)
+                .background(Color.black.opacity(0.70))
+                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .clipShape(Capsule())
             }
         }
+    }
+
+    private func hqSubModePill(_ title: String, detail: String, mode: CaptureMode) -> some View {
+        let sel = (activeMode == mode)
+        return Button {
+            AudioHapticsEngine.shared.playFilterTick()
+            activeMode = mode
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 10.5, weight: .black))
+                Text(detail)
+                    .font(.system(size: 9, weight: .semibold))
+                    .opacity(sel ? 0.85 : 0.55)
+            }
+            .foregroundColor(sel ? .black : .white.opacity(0.85))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(sel ? XPanTheme.orange : Color.clear)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 3. Viewfinder Stage (3:4 Portrait or 65:24 XPAN Strip + Overlays)
@@ -557,19 +662,26 @@ struct GCamCameraView: View {
                     VStack {
                         HStack(spacing: 6) {
                             Circle().fill(Color.red).frame(width: 8, height: 8)
-                            Text(String(format: "LONG EXP · %02d:%02d", Int(camera.longExpElapsedSec) / 60, Int(camera.longExpElapsedSec) % 60))
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            let timeStr = camera.longExpTargetSec > 0
+                                ? String(format: "%.1fs / %.0fs", camera.longExpElapsedSec, camera.longExpTargetSec)
+                                : String(format: "%02d:%02d", Int(camera.longExpElapsedSec) / 60, Int(camera.longExpElapsedSec) % 60)
+                            Text("\(settings.longExpMode.label) · \(timeStr) · \(camera.longExpFramesCount)f")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                                 .foregroundColor(.white)
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
-                        .background(Color.red.opacity(0.80))
+                        .background(Color.red.opacity(0.84))
                         .clipShape(Capsule())
                         .padding(.top, 12)
                         Spacer()
-                        Text("Tap shutter to finish exposure")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(.white.opacity(0.85))
+                        Text(camera.levelState.isTripodSteady ? "Tripod Locked · Tap shutter to finish early" : "Handheld Stabilized · Tap shutter to finish")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.white.opacity(0.88))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.55))
+                            .clipShape(Capsule())
                             .padding(.bottom, 12)
                     }
                 }
@@ -879,8 +991,13 @@ struct GCamCameraView: View {
                     modeTabButton("PHOTO 4:3", active: settings.body == .photo43 && isStandardMode) {
                         selectGCamTab(body: .photo43, mode: .normal)
                     }
-                    modeTabButton("HQ", active: activeMode == .hq || activeMode == .hqRaw || activeMode == .up) {
-                        selectGCamTab(body: settings.body, mode: .hq)
+                    modeTabButton(hqTabTitle, active: activeMode == .hq || activeMode == .hqRaw || activeMode == .up) {
+                        if activeMode == .hq || activeMode == .hqRaw || activeMode == .up {
+                            // Keep currently chosen HQ variant or return to normal on second tap
+                            selectGCamTab(body: settings.body, mode: activeMode)
+                        } else {
+                            selectGCamTab(body: settings.body, mode: .hq)
+                        }
                     }
                     modeTabButton("NIGHT", active: activeMode == .night) {
                         selectGCamTab(body: settings.body, mode: .night)
@@ -905,6 +1022,14 @@ struct GCamCameraView: View {
 
     private var isStandardMode: Bool {
         activeMode == .normal || activeMode == .fast
+    }
+
+    private var hqTabTitle: String {
+        switch activeMode {
+        case .hqRaw: return "HQ RAW"
+        case .up: return "ULTRA PIXEL"
+        default: return "HQ"
+        }
     }
 
     private var shutterOrbButton: some View {
@@ -978,7 +1103,7 @@ struct GCamCameraView: View {
                 .padding(.top, 8)
 
             HStack {
-                Text(filterSheetLutOnly ? "Custom .cube LUTs & Presets" : "Filters & LUNA.4I (\(catalog.all().count))")
+                Text(filterSheetLutOnly ? "Custom .cube LUTs & Presets" : "Filters & Leica Neural (\(catalog.all().count))")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundColor(.white)
                 Spacer()
@@ -1153,12 +1278,12 @@ struct GCamCameraView: View {
                     }
                     Spacer()
                     if entry.isLunaAi {
-                        Text("AI")
+                        Text(entry.aiMode == LeicaApkEngine.modeM3Monopan ? "M3" : "M9")
                             .font(.system(size: 9.5, weight: .black))
-                            .foregroundColor(.black)
+                            .foregroundColor(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(XPanTheme.introRed)
+                            .background(XPanTheme.leicaRed)
                             .clipShape(Capsule())
                     }
                 }
@@ -1423,10 +1548,10 @@ struct GCamCameraView: View {
             .padding(.horizontal, 16)
 
             LazyVGrid(columns: cols, spacing: 14) {
-                menuDisc("Leica Style", subtitle: settings.leicaStyle.shortLabel, icon: "circle.inset.filled", active: settings.leicaStyle != .off, accent: XPanTheme.leicaRed) {
-                    let next = (settings.leicaStyle.rawValue + 1) % 3
-                    settings.leicaStyle = LeicaGlobalStyle(rawValue: next) ?? .off
-                    showToast("Leica Style: \(settings.leicaStyle.label)")
+                menuDisc("Engine", subtitle: settings.normalAlgo.shortTag, icon: "cpu", active: settings.normalAlgo != .hardwareIsp, accent: XPanTheme.amber) {
+                    let next = (settings.normalAlgo.rawValue + 1) % NormalAlgo.allCases.count
+                    settings.normalAlgo = NormalAlgo(rawValue: next) ?? .hardwareIsp
+                    showToast("Capture Engine: \(settings.normalAlgo.label)")
                 }
                 menuDisc("Fast Mode", subtitle: "ZSL", icon: "hare.fill", active: activeMode == .fast) {
                     toggleMode(.fast)
@@ -1676,6 +1801,7 @@ struct GCamCameraView: View {
             filterKey: settings.filterKey,
             filterStrength: settings.filterStrength,
             leicaStyle: settings.leicaStyle,
+            sceneTier: camera.sceneTier,
             palette: palette,
             adjust: adjust,
             body: settings.body,
@@ -1698,7 +1824,16 @@ struct GCamCameraView: View {
     }
 
     private func filterSubtitle(_ e: FilterEntry) -> String {
-        if e.isLunaAi { return "LUNA.4I Neural 3D-LUT · Adaptive Exposure" }
+        if e.isLunaAi {
+            switch e.aiMode {
+            case LeicaApkEngine.modeM3Monopan:
+                return "leica.apk M3 Monopan · FilmInput + m9_distill + Madrid"
+            case LeicaApkEngine.modeM9Vibrant:
+                return "leica.apk M9 Vibrant · MPSGraph Neural + B43Tone + Madrid"
+            default:
+                return "leica.apk M9 Legendary · FilmInput + m9_distill + B43 + Madrid"
+            }
+        }
         if e.customURL != nil { return "Custom .cube 3D LUT" }
         if e.savedPreset != nil { return "Saved Custom Preset" }
         var tags: [String] = [e.cat]

@@ -18,7 +18,8 @@ let package = Package(
             resources: [
                 .copy("Resources/luts"),
                 .copy("Resources/sfx"),
-                .copy("Resources/media")
+                .copy("Resources/media"),
+                .copy("Resources/leica_engine")
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)

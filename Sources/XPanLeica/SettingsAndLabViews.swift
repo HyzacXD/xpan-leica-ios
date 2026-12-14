@@ -16,8 +16,8 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 // CAPTURE & SAVE
-                Section("CAPTURE & SAVE") {
-                    Picker("Normal Algorithm", selection: $settings.normalAlgo) {
+                Section {
+                    Picker("Capture Engine", selection: $settings.normalAlgo) {
                         ForEach(NormalAlgo.allCases) { a in
                             Text(a.label).tag(a)
                         }
@@ -32,13 +32,30 @@ struct SettingsView: View {
                     Toggle("Save RAW (DNG)", isOn: $settings.saveRawDng)
                     Toggle("Keep Full-Frame Original", isOn: $settings.keepOriginal)
                     Toggle("Auto-Apply Frame Watermark", isOn: $settings.autoFrame)
-                    Toggle("Show LUNA. Corner Badge", isOn: $settings.showLunaLogo)
+                    Toggle("Show Corner Badge", isOn: $settings.showLunaLogo)
 
-                    Picker("LUNA Night Duration", selection: $settings.nightSeconds) {
+                    Picker("Night Stacking Duration", selection: $settings.nightSeconds) {
                         ForEach(AppSettings.nightDurationSteps, id: \.self) { s in
                             Text("\(s) seconds").tag(s)
                         }
                     }
+
+                    Picker("Long Exposure Mode", selection: $settings.longExpMode) {
+                        ForEach(LongExposureMode.allCases) { m in
+                            Text(m.fullTitle).tag(m)
+                        }
+                    }
+
+                    Picker("Long Exposure Duration", selection: $settings.longExpSeconds) {
+                        ForEach(AppSettings.longExpDurationSteps, id: \.self) { s in
+                            Text(s == 0 ? "Bulb (Manual Stop)" : "\(s) seconds").tag(s)
+                        }
+                    }
+                } header: {
+                    Text("CAPTURE & SAVE")
+                } footer: {
+                    Text(settings.normalAlgo.descriptionText)
+                        .font(.caption)
                 }
 
                 // FRAMES & WATERMARKS

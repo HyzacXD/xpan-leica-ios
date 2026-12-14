@@ -6,22 +6,21 @@
     "preset": "original"
   },
   {
-    "cat": "LUNA.4I AI",
-    "name": "LUNA Cinema",
-    "key": "luna_cinema",
-    "aiMode": 1,
-    "vignette": 0.24
+    "cat": "Leica Neural",
+    "name": "Leica M9 Legendary",
+    "key": "leica_m9_neural",
+    "aiMode": 1
   },
   {
-    "cat": "LUNA.4I AI",
-    "name": "LUNA Vibrant",
-    "key": "luna_vibrant",
+    "cat": "Leica Neural",
+    "name": "Leica M9 Vibrant",
+    "key": "leica_m9_vibrant",
     "aiMode": 2
   },
   {
-    "cat": "LUNA.4I AI",
-    "name": "LUNA Real Color",
-    "key": "luna_real",
+    "cat": "Leica Neural",
+    "name": "Leica M3 Monopan",
+    "key": "leica_m3_monopan",
     "aiMode": 3
   },
   {

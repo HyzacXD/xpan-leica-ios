@@ -5,12 +5,32 @@ import CoreImage.CIFilterBuiltins
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
+import Vision
+import Accelerate
+
+// MARK: - Option B Plug-In Hook (Future CoreML Neural Lighting / Style Engine)
+
+protocol NeuralStyleEngineProtocol: AnyObject {
+    var displayName: String { get }
+    var isLoaded: Bool { get }
+    func apply(to image: CIImage, strength: Double, iso: Float, isPreview: Bool) -> CIImage
+}
+
+enum RawDevelopmentStyle {
+    /// RAW 1x HDR+ / HQ RAW: 16-bit linear CIRAWFilter with highlight recovery, shadow latitude & gentle natural detail.
+    case rawHdr
+    /// Process Zero: Halide-inspired minimal Bayer RAW development (0 NR, 0 sharpening, 0 local tone-mapping).
+    case processZero
+}
 
 final class ImagePipeline {
     static let shared = ImagePipeline()
 
     let ciContext: CIContext
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+    /// Optional CoreML neural style plug-in (target for Option B: Vivo Authentic Lighting model).
+    var customNeuralStyleEngine: NeuralStyleEngineProtocol?
 
     // Cached procedural XPan 3D LUTs & live Luna AI adaptive cube
     private let cacheLock = NSLock()
@@ -23,8 +43,123 @@ final class ImagePipeline {
     private init() {
         self.ciContext = CIContext(options: [
             .workingColorSpace: CGColorSpaceCreateDeviceRGB(),
+            .workingFormat: CIFormat.RGBAh, // 16-bit half-float working space for true linear RAW & HDR precision!
             .useSoftwareRenderer: false
         ])
+    }
+
+    // MARK: - True 16-bit Linear CIRAWFilter Development (RAW 1x HDR+ · HQ RAW · Process Zero)
+
+    /// Develops raw Bayer / Apple ProRAW DNG bytes directly into a 16-bit float CIImage using Apple's CIRAWFilter.
+    /// Returns nil only if the data is not valid DNG or the current device cannot decode it.
+    func developRawDng(
+        data: Data,
+        style: RawDevelopmentStyle,
+        iso: Float = 100
+    ) -> CIImage? {
+        guard let rawFilter = CIRAWFilter(imageData: data, identifierHint: "com.adobe.raw-image") else {
+            return nil
+        }
+
+        rawFilter.isDraftModeEnabled = false
+        rawFilter.scaleFactor = 1.0
+        rawFilter.isGamutMappingEnabled = true
+        if rawFilter.isLensCorrectionSupported {
+            rawFilter.isLensCorrectionEnabled = true
+        }
+
+        let isoNorm = max(0.0, min(1.0, (iso - 64.0) / 1600.0))
+
+        switch style {
+        case .processZero:
+            // Halide-style Process Zero: strip away Apple's computational NR, sharpening, local tone mapping, and HDR boost.
+            rawFilter.boostAmount = 0.0
+            rawFilter.boostShadowAmount = 0.0
+            rawFilter.shadowBias = 0.0
+            rawFilter.extendedDynamicRangeAmount = 0.0
+            if rawFilter.isLocalToneMapSupported {
+                rawFilter.localToneMapAmount = 0.0
+            }
+            if rawFilter.isLuminanceNoiseReductionSupported {
+                rawFilter.luminanceNoiseReductionAmount = 0.0
+            }
+            if rawFilter.isColorNoiseReductionSupported {
+                // Tiny floor (0.10) only suppresses pure Bayer chroma confetti while leaving 100% of organic luminance grain intact.
+                rawFilter.colorNoiseReductionAmount = 0.10
+            }
+            if rawFilter.isSharpnessSupported {
+                rawFilter.sharpnessAmount = 0.0
+            }
+            if rawFilter.isDetailSupported {
+                rawFilter.detailAmount = 0.0
+            }
+            if rawFilter.isContrastSupported {
+                rawFilter.contrastAmount = 0.0
+            }
+            if rawFilter.isMoireReductionSupported {
+                rawFilter.moireReductionAmount = 0.0
+            }
+            if rawFilter.isDespeckleSupported {
+                rawFilter.despeckleAmount = 0.0
+            }
+
+            guard var out = rawFilter.outputImage else { return nil }
+            // Gentle analog shoulder so linear 12-bit highlights roll off naturally instead of hard-clipping
+            let curve = CIFilter.toneCurve()
+            curve.inputImage = out
+            curve.point0 = CGPoint(x: 0.0, y: 0.0)
+            curve.point1 = CGPoint(x: 0.25, y: 0.245)
+            curve.point2 = CGPoint(x: 0.50, y: 0.51)
+            curve.point3 = CGPoint(x: 0.78, y: 0.79)
+            curve.point4 = CGPoint(x: 1.0, y: 0.99)
+            out = curve.outputImage ?? out
+            return normalizeOrigin(out)
+
+        case .rawHdr:
+            // RAW 1x HDR+ / HQ RAW: leverage 12/14-bit linear sensor latitude for rich highlights & clean natural shadows.
+            rawFilter.boostAmount = 0.78
+            rawFilter.boostShadowAmount = 0.58
+            rawFilter.shadowBias = 0.14
+            rawFilter.extendedDynamicRangeAmount = 0.85
+            if rawFilter.isLocalToneMapSupported {
+                rawFilter.localToneMapAmount = 0.42
+            }
+            if rawFilter.isLuminanceNoiseReductionSupported {
+                // Subtle ISO-aware NR: clean flat skies/walls without ever smearing fine texture
+                rawFilter.luminanceNoiseReductionAmount = Float(min(0.32, 0.06 + Double(isoNorm) * 0.24))
+            }
+            if rawFilter.isColorNoiseReductionSupported {
+                rawFilter.colorNoiseReductionAmount = 0.45
+            }
+            if rawFilter.isSharpnessSupported {
+                rawFilter.sharpnessAmount = 0.24
+            }
+            if rawFilter.isDetailSupported {
+                rawFilter.detailAmount = 0.30
+            }
+            if rawFilter.isContrastSupported {
+                rawFilter.contrastAmount = 0.12
+            }
+            if rawFilter.isMoireReductionSupported {
+                rawFilter.moireReductionAmount = 0.25
+            }
+
+            guard var out = rawFilter.outputImage else { return nil }
+            // Subtle highlight-preserving local dynamic range polish directly in 16-bit float working space
+            if let hs = CIFilter(name: "CIHighlightShadowAdjust") {
+                hs.setValue(out, forKey: kCIInputImageKey)
+                hs.setValue(0.18, forKey: "inputShadowAmount")
+                hs.setValue(0.86, forKey: "inputHighlightAmount")
+                if let res = hs.outputImage { out = res }
+            }
+            return normalizeOrigin(out)
+        }
+    }
+
+    private func normalizeOrigin(_ ci: CIImage) -> CIImage {
+        let e = ci.extent
+        if abs(e.origin.x) < 0.01 && abs(e.origin.y) < 0.01 { return ci }
+        return ci.transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
     }
 
     // MARK: - Live & Full-Res CoreImage Chain
@@ -65,26 +200,38 @@ final class ImagePipeline {
 
         let entry = LutCatalog.shared.byKey(effectiveKey)
         let scaledStrength = max(0, min(1.8, effectiveStrength * effectivePalette.colorCharacter))
+        let isLowLight = (params.sceneTier == .dim || params.sceneTier == .dark || iso >= 640)
 
-        // 1. Primary Filter (3D LUT, LUNA.4I Neural AI, XPan Procedural, or Leica Preset)
+        // 1. Primary Filter (Genuine leica.apk Neural M9/M3 Engine, 3D LUT, XPan Procedural, or Leica Preset)
         if scaledStrength > 0.002 {
             if let aiMode = entry.aiMode, aiMode != 0 {
-                ci = applyLunaAi(to: ci, mode: aiMode, strength: min(1.5, scaledStrength), iso: iso, isPreview: isPreview, statsOverride: statsOverride)
+                if let customEngine = customNeuralStyleEngine, customEngine.isLoaded {
+                    ci = customEngine.apply(to: ci, strength: min(1.0, scaledStrength), iso: iso, isPreview: isPreview)
+                } else {
+                    ci = LeicaApkEngine.shared.applyLeicaNeuralLook(
+                        to: ci,
+                        mode: aiMode,
+                        strength: min(1.0, scaledStrength),
+                        iso: iso,
+                        isPreview: isPreview
+                    )
+                }
             } else if let cube = LutCatalog.shared.loadCube(for: entry) {
                 ci = applyCube(to: ci, cube: cube, strength: min(1.0, scaledStrength))
             } else if let xpan = entry.xpan {
                 let cube = buildXPanCube(key: entry.key, math: xpan)
                 ci = applyCube(to: ci, cube: cube, strength: min(1.0, scaledStrength))
             } else if let preset = entry.preset, preset != "original" {
-                ci = applyLeicaPreset(to: ci, preset: preset, strength: min(1.0, scaledStrength))
+                ci = applyLeicaPreset(to: ci, preset: preset, strength: min(1.0, scaledStrength), isLowLight: isLowLight)
             }
         }
 
-        // 2. Global Leica Style Overlay (Off / Authentic / Vibrant)
-        if effectiveLeicaStyle == .authentic {
-            ci = applyLeicaPreset(to: ci, preset: "leica_authentic", strength: 0.65)
-        } else if effectiveLeicaStyle == .vibrant {
-            ci = applyLeicaPreset(to: ci, preset: "leica_vibrant", strength: 0.65)
+        // 2. Global Leica Style Processing (Genuine leica.apk 3D LUT pipeline!)
+        // Avoid double-applying if user already picked Leica Authentic / Vibrant as primary filter.
+        if effectiveLeicaStyle == .authentic && entry.preset != "leica_authentic" {
+            ci = applyAuthenticLeicaApkLook(to: ci, isVibrant: false, strength: 0.90, isLowLight: isLowLight)
+        } else if effectiveLeicaStyle == .vibrant && entry.preset != "leica_vibrant" {
+            ci = applyAuthenticLeicaApkLook(to: ci, isVibrant: true, strength: 0.90, isLowLight: isLowLight)
         }
 
         // 3. 2D Tone × Color Palette (exact Palette.kt gamma + vibrance)
@@ -124,13 +271,14 @@ final class ImagePipeline {
             ci = tt.outputImage ?? ci
         }
 
-        // 5. FilmFx: Halation, Soft Glow, Optical Vignette, Film Grain
+        // 5. FilmFx & Verbatim MadridShader Density Finish (frag_madrid.c from leica.apk!)
         let effHalo = min(1.0, entry.defaultHalo * min(1.0, scaledStrength) + effectiveAdjust.halationBoost / 100.0)
         let effSoftGlow = min(1.0, entry.defaultSoftGlow * min(1.0, scaledStrength))
-        let styleVig: Double = effectiveLeicaStyle == .authentic ? 0.32 : (effectiveLeicaStyle == .vibrant ? 0.10 : 0.0)
-        let aiVig: Double = (entry.aiMode == LunaAiEngine.modeCinema) ? 0.24 * min(1.1, scaledStrength) : 0.0
-        let effVig = min(0.85, max(max(entry.defaultVignette * min(1.0, scaledStrength), styleVig), aiVig) + effectiveAdjust.vignetteBoost / 100.0)
-        let effGrain = min(1.0, entry.defaultGrain * min(1.0, scaledStrength) + effectiveAdjust.grainBoost / 100.0)
+        // Note: Leica Neural M9/M3 modes already apply their tuned MadridShader finish internally; avoid double-vignetting!
+        let styleVig: Double = effectiveLeicaStyle == .authentic ? 0.62 : (effectiveLeicaStyle == .vibrant ? 0.24 : 0.0)
+        let baseVig: Double = entry.isLunaAi ? 0.0 : max(entry.defaultVignette * min(1.0, scaledStrength) * 1.4, styleVig)
+        let effVig = min(1.0, baseVig + effectiveAdjust.vignetteBoost / 100.0)
+        let effGrain = min(1.0, (entry.isLunaAi ? 0.0 : entry.defaultGrain * min(1.0, scaledStrength)) + effectiveAdjust.grainBoost / 100.0)
 
         if !isPreview {
             // Full dual-radius colored Halation (FilmFx.kt)
@@ -145,10 +293,6 @@ final class ImagePipeline {
                 bloom.radius = Float(max(extent.width, extent.height) * 0.014)
                 ci = (bloom.outputImage ?? ci).cropped(to: extent)
             }
-            // Organic Film Grain
-            if effGrain > 0.01 {
-                ci = applyFilmGrain(to: ci, strength: effGrain, extent: extent)
-            }
             // Luminance Sharpen
             let baseSharp = Double(entry.xpan?.sh ?? 0)
             let totalSharp = min(1.0, baseSharp + effectiveAdjust.sharpness / 100.0)
@@ -160,67 +304,73 @@ final class ImagePipeline {
             }
         }
 
-        // Optical Vignette (runs both live and full-res)
-        if effVig > 0.01 {
-            let vig = CIFilter.vignette()
-            vig.inputImage = ci
-            vig.intensity = Float(effVig * 1.85)
-            vig.radius = 1.45
-            ci = (vig.outputImage ?? ci).cropped(to: extent)
+        // Authentic leica.apk MadridShader density vignette + 6-tap hash grain (replaces cheap generic CIVignette/CIRandomGenerator!)
+        let madridNoise: Float = isPreview ? 0.0 : Float(effGrain * 0.16)
+        if effVig > 0.01 || madridNoise > 0.002 {
+            if let madrid = LeicaApkEngine.shared.applyMadridFinish(
+                to: ci,
+                vignetteStrength: Float(effVig),
+                noiseDensity: madridNoise
+            ) {
+                ci = madrid.cropped(to: extent)
+            }
         }
 
         return ci.cropped(to: extent)
     }
 
+    // MARK: - Authentic leica.apk 3D LUT Color Science (Leica Authentic & Leica Vibrant)
+
+    /// Applies genuine 3D LUTs extracted directly from Xiaomi/Leica Camera (`leica.apk`):
+    /// - Leica Authentic: `lut_cvstyle_bixi_common.png` (daylight/indoor) or `lut_cvstyle_bixi_night.png` (dim/dark)
+    /// - Leica Vibrant: Leica CV-Style base + `lut_n_vibrance_plus.png` + `lut_n_tone_plus.png` from `leica.apk`
+    private func applyAuthenticLeicaApkLook(to ci: CIImage, isVibrant: Bool, strength: Double, isLowLight: Bool) -> CIImage {
+        let baseLutName = isLowLight ? "cv_bixi_night.png" : "cv_bixi_common.png"
+        var out = ci
+        if let cvCube = LutCatalog.shared.loadBundledCube(fileName: baseLutName) {
+            out = applyCube(to: out, cube: cvCube, strength: isVibrant ? strength * 0.55 : strength)
+        }
+        if isVibrant {
+            if let vibCube = LutCatalog.shared.loadBundledCube(fileName: "n_vib_p.png") {
+                out = applyCube(to: out, cube: vibCube, strength: strength * 0.38)
+            }
+            if let toneCube = LutCatalog.shared.loadBundledCube(fileName: "n_tone_p.png") {
+                out = applyCube(to: out, cube: toneCube, strength: strength * 0.20)
+            }
+        }
+        return out
+    }
+
     // MARK: - Full-Resolution Render & Export
 
-    func renderFull(
-        image: UIImage,
+    /// Renders directly from a 16-bit CIImage (used by CIRAWFilter paths to keep full linear precision!).
+    func renderFullCI(
+        ciImage: CIImage,
         params: RenderParams,
         exif: ExifMetadata,
         applyCrop: Bool = true,
-        applyFrame: Bool = true,
-        lunaEnhanceTier: SceneTier? = nil,
-        fastMode: Bool = false
+        applyFrame: Bool = true
     ) -> UIImage? {
-        guard var ci = CIImage(image: image) else { return nil }
+        var ci = normalizeOrigin(ciImage)
 
         // 1. Optional Aspect Crop
         if applyCrop {
             ci = cropToBody(ci, body: params.body)
         }
-        let extent = ci.extent
 
-        // 2. Optional LUNA.4I Computational Finishing
-        if let tier = lunaEnhanceTier {
-            ci = Luna4IProcessor.shared.enhance(
-                ciImage: ci,
-                iso: Double(exif.iso ?? 100),
-                tier: tier,
-                extraSharpen: params.adjust.sharpness / 100.0,
-                fastMode: fastMode
-            )
-        }
-
-        // 3. Analyze scene once if LUNA AI filter active
+        // 2. Color Grading + Leica Neural M9/M3 + FilmFx + Madrid Finish
         let entry = LutCatalog.shared.byKey(params.filterKey)
-        var stats: LunaSceneStats? = nil
-        if entry.isLunaAi, let cgForStats = ciContext.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: 96 / max(1, extent.width), y: 96 / max(1, extent.height))), from: CGRect(x: 0, y: 0, width: 96, height: 96)) {
-            stats = LunaAiEngine.shared.analyze(cgImage: cgForStats, iso: Float(exif.iso ?? 100))
-        }
-
-        // 4. Color Grading + FilmFx
-        ci = applyGrading(to: ci, params: params, iso: Float(exif.iso ?? 100), isPreview: false, statsOverride: stats)
+        ci = applyGrading(to: ci, params: params, iso: Float(exif.iso ?? 100), isPreview: false, statsOverride: nil)
 
         guard let cg = ciContext.createCGImage(ci, from: ci.extent) else { return nil }
         var outImage = UIImage(cgImage: cg)
 
-        // 5. Optional LUNA corner watermark
+        // 4. Optional corner badge
         if params.showLunaBadge {
             outImage = FrameRenderer.shared.drawLunaCornerBadge(on: outImage, text: params.lunaBadgeText)
         }
 
-        // 6. Optional Leica / XPan Frame Watermark
+        // 5. Optional Leica / XPan Frame Watermark
         if applyFrame && params.frameStyle != .none {
             outImage = FrameRenderer.shared.applyFrame(
                 to: outImage,
@@ -233,6 +383,17 @@ final class ImagePipeline {
             )
         }
         return outImage
+    }
+
+    func renderFull(
+        image: UIImage,
+        params: RenderParams,
+        exif: ExifMetadata,
+        applyCrop: Bool = true,
+        applyFrame: Bool = true
+    ) -> UIImage? {
+        guard let ci = CIImage(image: image) else { return nil }
+        return renderFullCI(ciImage: ci, params: params, exif: exif, applyCrop: applyCrop, applyFrame: applyFrame)
     }
 
     func cropToBody(_ ci: CIImage, body: CaptureBody) -> CIImage {
@@ -291,45 +452,204 @@ final class ImagePipeline {
         return UIImage(cgImage: cg)
     }
 
-    // MARK: - Multi-Frame HQ / Ultra-Pixel Merge
+    // MARK: - Vision Sub-Pixel Registration Helper (Shared by HQ, HQ RAW, Ultra Pixel, Night, LongExp)
 
-    func mergeMultiFrame(_ frames: [UIImage], upscaleFactor: CGFloat = 1.0) -> UIImage? {
-        guard let first = frames.first else { return nil }
-        if frames.count == 1 && upscaleFactor <= 1.01 { return first }
-        let baseW = Int(first.size.width * first.scale)
-        let baseH = Int(first.size.height * first.scale)
-        let targetW = min(6400, Int(CGFloat(baseW) * upscaleFactor))
-        let targetH = min(4800, Int(CGFloat(baseH) * upscaleFactor))
+    /// Computes a sub-pixel alignment transform mapping `moving` onto `reference` using Apple Vision.
+    /// Returns nil if shift is excessive (outlier frame) or registration fails.
+    func computeAlignmentTransform(
+        reference: CIImage,
+        moving: CIImage,
+        maxShiftFraction: CGFloat = 0.06
+    ) -> CGAffineTransform? {
+        let refExt = reference.extent
+        guard refExt.width > 64, refExt.height > 64 else { return .identity }
 
-        // Accumulate frames in CoreImage with equal blending (noise reduced by sqrt(N))
-        var accCI: CIImage?
-        for (idx, img) in frames.enumerated() {
-            guard var ci = CIImage(image: img) else { continue }
-            if targetW != Int(ci.extent.width) || targetH != Int(ci.extent.height) {
-                let lanczos = CIFilter.lanczosScaleTransform()
-                lanczos.inputImage = ci
-                lanczos.scale = Float(CGFloat(targetW) / max(1, ci.extent.width))
-                lanczos.aspectRatio = Float((CGFloat(targetW) / CGFloat(targetH)) / (ci.extent.width / max(1, ci.extent.height)))
-                ci = lanczos.outputImage ?? ci
+        // Downscale to <= 640px for ultra-fast (~8ms) Vision registration
+        let regScale = min(1.0, 640.0 / max(refExt.width, refExt.height))
+        let refSmall = normalizeOrigin(reference).transformed(by: CGAffineTransform(scaleX: regScale, y: regScale))
+        let movSmall = normalizeOrigin(moving).transformed(by: CGAffineTransform(scaleX: regScale, y: regScale))
+
+        let request = VNTranslationalImageRegistrationRequest(targetedCIImage: movSmall)
+        let handler = VNImageRequestHandler(ciImage: refSmall, options: [.ciContext: ciContext])
+        do {
+            try handler.perform([request])
+            guard let obs = request.results?.first as? VNImageTranslationAlignmentObservation else {
+                return nil
             }
-            if let prev = accCI {
-                let dissolve = CIFilter.dissolveTransition()
-                dissolve.inputImage = prev
-                dissolve.targetImage = ci
-                dissolve.time = 1.0 / Float(idx + 1)
-                accCI = dissolve.outputImage ?? prev
-            } else {
-                accCI = ci
+            let t = obs.alignmentTransform
+            let dx = t.tx / regScale
+            let dy = t.ty / regScale
+            let maxShift = max(refExt.width, refExt.height) * maxShiftFraction
+            if abs(dx) > maxShift || abs(dy) > maxShift {
+                return nil
             }
+            return CGAffineTransform(translationX: dx, y: dy)
+        } catch {
+            return nil
         }
-        guard var merged = accCI else { return first }
-        // Crisp detail recovery for HQ/UP
+    }
+
+    // MARK: - Vision-Aligned Multi-Frame HQ / HQ RAW / Ultra Pixel Super-Res Merge
+
+    /// Aligns all burst frames onto frame 0 via Apple Vision, rejects ghosted/moving pixels in linear space,
+    /// and fuses into a clean noise-reduced HQ / HQ RAW image or 2x shift-and-add Ultra Pixel super-res output!
+    func mergeMultiFrameCI(
+        _ frames: [CIImage],
+        upscaleFactor: CGFloat = 1.0,
+        iso: Float = 100
+    ) -> (image: CIImage, alignedCount: Int)? {
+        guard let rawBase = frames.first else { return nil }
+        let base = normalizeOrigin(rawBase)
+        let baseW = base.extent.width
+        let baseH = base.extent.height
+
+        // Cap output sensibly (supports native 48MP 8064x6048 or 2x super-res from 12MP -> ~6400x4800)
+        let maxOutEdge: CGFloat = upscaleFactor > 1.05 ? 6400.0 : 8064.0
+        let desiredW = baseW * upscaleFactor
+        let desiredH = baseH * upscaleFactor
+        let capScale = min(1.0, maxOutEdge / max(1.0, max(desiredW, desiredH)))
+        let effScale = upscaleFactor * capScale
+        let targetW = max(64, Int((baseW * effScale).rounded()))
+        let targetH = max(64, Int((baseH * effScale).rounded()))
+        let targetRect = CGRect(x: 0, y: 0, width: targetW, height: targetH)
+
+        if frames.count == 1 {
+            var single = base
+            if abs(effScale - 1.0) > 0.01 {
+                let lanczos = CIFilter.lanczosScaleTransform()
+                lanczos.inputImage = single
+                lanczos.scale = Float(effScale)
+                lanczos.aspectRatio = 1.0
+                single = (lanczos.outputImage ?? single).cropped(to: targetRect)
+            }
+            return (single, 1)
+        }
+
+        // Render base into linear-float accumulator buffers for exact robust anti-ghosting merge
+        let n = targetW * targetH
+        var accR = [Float](repeating: 0, count: n)
+        var accG = [Float](repeating: 0, count: n)
+        var accB = [Float](repeating: 0, count: n)
+        var accW = [Float](repeating: 0, count: n)
+        var baseLuma = [Float](repeating: 0, count: n)
+
+        func renderToRGBA8(_ ci: CIImage) -> [UInt8]? {
+            var buf = [UInt8](repeating: 0, count: n * 4)
+            ciContext.render(
+                ci,
+                toBitmap: &buf,
+                rowBytes: targetW * 4,
+                bounds: targetRect,
+                format: .RGBA8,
+                colorSpace: colorSpace
+            )
+            return buf
+        }
+
+        let toLin: [Float] = (0..<256).map { i in
+            let x = Float(i) / 255.0
+            return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+        }
+
+        // Helper: scale CIImage cleanly to target grid with sub-pixel translation preserved!
+        func warpToTarget(_ ci: CIImage, shift: CGAffineTransform) -> CIImage {
+            // Apply alignment shift in source coordinates, then Lanczos upscale to target grid
+            // so sub-pixel shifts (e.g. +0.4px) actually sample distinct sub-pixel phases on the 2x grid!
+            let shifted = normalizeOrigin(ci)
+                .clampedToExtent()
+                .transformed(by: shift)
+            if abs(effScale - 1.0) > 0.01 {
+                let lanczos = CIFilter.lanczosScaleTransform()
+                lanczos.inputImage = shifted
+                lanczos.scale = Float(effScale)
+                lanczos.aspectRatio = 1.0
+                return (lanczos.outputImage ?? shifted).cropped(to: targetRect)
+            }
+            return shifted.cropped(to: targetRect)
+        }
+
+        guard let baseRGBA = renderToRGBA8(warpToTarget(base, shift: .identity)) else {
+            return (base, 1)
+        }
+
+        for i in 0..<n {
+            let p = i * 4
+            let r = Int(baseRGBA[p]), g = Int(baseRGBA[p + 1]), b = Int(baseRGBA[p + 2])
+            baseLuma[i] = 0.299 * Float(r) + 0.587 * Float(g) + 0.114 * Float(b)
+            accR[i] = toLin[r]
+            accG[i] = toLin[g]
+            accB[i] = toLin[b]
+            accW[i] = 1.0
+        }
+
+        // ISO-adaptive anti-ghosting threshold (higher ISO allows more noise tolerance while still rejecting moving subjects)
+        let isoBoost = Float(max(1.0, min(2.4, sqrt(Double(max(100, iso)) / 100.0))))
+        let baseThr: Float = (upscaleFactor > 1.1 ? 22.0 : 18.0) * isoBoost
+        var alignedCount = 1
+
+        for idx in 1..<frames.count {
+            let mov = normalizeOrigin(frames[idx])
+            guard let shift = computeAlignmentTransform(reference: base, moving: mov) else {
+                continue // Reject blurred / wildly shaken frame
+            }
+            let warped = warpToTarget(mov, shift: shift)
+            guard let rgba = renderToRGBA8(warped) else { continue }
+
+            for i in 0..<n {
+                let p = i * 4
+                let r = Int(rgba[p]), g = Int(rgba[p + 1]), b = Int(rgba[p + 2])
+                let l = 0.299 * Float(r) + 0.587 * Float(g) + 0.114 * Float(b)
+                let thr = max(baseThr, baseThr * sqrt(1.0 + baseLuma[i] / 48.0))
+                let diff = abs(l - baseLuma[i]) / thr
+                let d2 = diff * diff
+                // Smooth Cauchy/tukey-like weight: static pixels get weight ~1.0, moving objects drop rapidly to 0!
+                let wt = 1.0 / (1.0 + d2 * d2)
+                accR[i] += toLin[r] * wt
+                accG[i] += toLin[g] * wt
+                accB[i] += toLin[b] * wt
+                accW[i] += wt
+            }
+            alignedCount += 1
+        }
+
+        // Encode linear merged floats back to sRGB 8-bit CGImage -> CIImage
+        @inline(__always)
+        func linToSrgb(_ x: Float) -> UInt8 {
+            let c = max(0, min(1, x))
+            let s = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1.0 / 2.4) - 0.055
+            return UInt8(max(0, min(255, Int(s * 255.0 + 0.5))))
+        }
+
+        var outBytes = [UInt8](repeating: 255, count: n * 4)
+        for i in 0..<n {
+            let invW = 1.0 / max(accW[i], 1e-5)
+            let p = i * 4
+            outBytes[p] = linToSrgb(accR[i] * invW)
+            outBytes[p + 1] = linToSrgb(accG[i] * invW)
+            outBytes[p + 2] = linToSrgb(accB[i] * invW)
+            outBytes[p + 3] = 255
+        }
+
+        guard let provider = CGDataProvider(data: Data(outBytes) as CFData),
+              let cg = CGImage(
+                width: targetW, height: targetH,
+                bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: targetW * 4,
+                space: colorSpace,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
+              ) else {
+            return (base, alignedCount)
+        }
+
+        var mergedCI = CIImage(cgImage: cg)
+        // Subtle anti-halo micro-detail reconstruction (stronger for Ultra Pixel 2x super-res)
         let sh = CIFilter.sharpenLuminance()
-        sh.inputImage = merged
-        sh.sharpness = upscaleFactor > 1.2 ? 0.55 : 0.35
-        merged = (sh.outputImage ?? merged).cropped(to: CGRect(x: 0, y: 0, width: targetW, height: targetH))
-        guard let cg = ciContext.createCGImage(merged, from: merged.extent) else { return first }
-        return UIImage(cgImage: cg)
+        sh.inputImage = mergedCI
+        sh.sharpness = upscaleFactor > 1.15 ? 0.42 : 0.22
+        sh.radius = upscaleFactor > 1.15 ? 1.5 : 1.2
+        mergedCI = (sh.outputImage ?? mergedCI).cropped(to: targetRect)
+
+        return (mergedCI, alignedCount)
     }
 
     // MARK: - XPan Panorama Multi-Frame Stitcher (65:24)
@@ -343,7 +663,6 @@ final class ImagePipeline {
             return frames[0]
         }
 
-        // Feather-blended horizontal stitch inscribed to 65:24
         let h = min(1800, frames[0].size.height)
         let scaled: [UIImage] = frames.map { img in
             let s = h / max(1, img.size.height)
@@ -365,10 +684,8 @@ final class ImagePipeline {
                 if idx == 0 {
                     img.draw(in: CGRect(x: x, y: 0, width: img.size.width, height: h))
                 } else {
-                    // Draw feathered alpha gradient on left overlap region
                     rc.cgContext.saveGState()
                     let rect = CGRect(x: x, y: 0, width: img.size.width, height: h)
-                    // Draw non-overlap right portion solidly, then feather-blend overlap strip
                     let strips = 24
                     let stripW = overlap / CGFloat(strips)
                     for s in 0..<strips {
@@ -387,7 +704,6 @@ final class ImagePipeline {
             }
         }
 
-        // Inscribe exact 65:24 ratio
         guard let ci = CIImage(image: stitched) else { return stitched }
         let xpanCI = cropToBody(ci, body: .xpan)
         guard let cg = ciContext.createCGImage(xpanCI, from: xpanCI.extent) else { return stitched }
@@ -496,20 +812,19 @@ final class ImagePipeline {
         if let stats = statsOverride {
             cube = LunaAiEngine.shared.buildAdaptiveCube(mode: mode, stats: stats)
         } else if isPreview {
-            // Completely non-blocking preview: use cached adaptive 17^3 cube immediately & refresh stats async on utility queue
+            // Non-blocking preview: use cached adaptive 17^3 cube immediately & refresh stats lazily (every 0.9s) on utility queue
             let now = CFAbsoluteTimeGetCurrent()
             cacheLock.lock()
             let cached = lastLunaCube
             let age = now - lastLunaStatsTime
             let busy = lunaAnalyzing
             if cached == nil || cached?.mode != mode {
-                // Build fast default-stats cube immediately so first frame is instant
                 if let initial = LunaAiEngine.shared.buildAdaptiveCube(mode: mode, stats: LunaSceneStats()) {
                     lastLunaCube = (mode, initial)
                 }
             }
             let currentCube = lastLunaCube?.cube
-            let shouldRefresh = !busy && age >= 0.45
+            let shouldRefresh = !busy && age >= 0.90
             if shouldRefresh {
                 lunaAnalyzing = true
                 lastLunaStatsTime = now
@@ -631,22 +946,17 @@ final class ImagePipeline {
         return payload
     }
 
-    private func applyLeicaPreset(to ci: CIImage, preset: String, strength: Double) -> CIImage {
+    private func applyLeicaPreset(to ci: CIImage, preset: String, strength: Double, isLowLight: Bool) -> CIImage {
         let t = Float(max(0, min(1, strength)))
         func mix(_ v: Float) -> Float { 1.0 + (v - 1.0) * t }
         var out = ci
         switch preset {
         case "leica_authentic":
-            let cc = CIFilter.colorControls()
-            cc.inputImage = out; cc.contrast = mix(1.18); cc.saturation = mix(0.92); cc.brightness = -0.015 * t
-            out = cc.outputImage ?? out
-            let tt = CIFilter.temperatureAndTint()
-            tt.inputImage = out; tt.neutral = CIVector(x: 6500, y: 0); tt.targetNeutral = CIVector(x: CGFloat(6500 - 350 * t), y: 0)
-            out = tt.outputImage ?? out
+            // Uses genuine leica.apk CV-Style 3D LUTs (cv_bixi_common / cv_bixi_night)
+            return applyAuthenticLeicaApkLook(to: ci, isVibrant: false, strength: strength, isLowLight: isLowLight)
         case "leica_vibrant":
-            let cc = CIFilter.colorControls()
-            cc.inputImage = out; cc.contrast = mix(1.12); cc.saturation = mix(1.24); cc.brightness = 0.01 * t
-            out = cc.outputImage ?? out
+            // Uses genuine leica.apk Vibrant 3D LUTs (cv_bixi + n_vib_p + n_tone_p)
+            return applyAuthenticLeicaApkLook(to: ci, isVibrant: true, strength: strength, isLowLight: isLowLight)
         case "leica_sepia":
             let sep = CIFilter.sepiaTone()
             sep.inputImage = out; sep.intensity = 0.78 * t
@@ -662,12 +972,12 @@ final class ImagePipeline {
             tt.inputImage = out; tt.neutral = CIVector(x: 6500, y: 0); tt.targetNeutral = CIVector(x: CGFloat(6500 + 2800 * t), y: 0)
             out = tt.outputImage ?? out
         case "leica_m9":
+            if let m9 = LutCatalog.shared.loadBundledCube(fileName: "m9_ccd_classic.png") {
+                return applyCube(to: out, cube: m9, strength: strength)
+            }
             let cc = CIFilter.colorControls()
             cc.inputImage = out; cc.contrast = mix(1.26); cc.saturation = mix(1.32)
             out = cc.outputImage ?? out
-            let tt = CIFilter.temperatureAndTint()
-            tt.inputImage = out; tt.neutral = CIVector(x: 6500, y: 0); tt.targetNeutral = CIVector(x: CGFloat(6500 - 500 * t), y: 0)
-            out = tt.outputImage ?? out
         case "leica_90_soft":
             let cc = CIFilter.colorControls()
             cc.inputImage = out; cc.contrast = mix(1.02); cc.saturation = mix(0.92); cc.brightness = 0.02 * t
@@ -680,7 +990,6 @@ final class ImagePipeline {
 
     /// Dual-radius colored highlight halation (FilmFx.kt) composited with Screen blend mode.
     private func applyHalation(to ci: CIImage, strength: Double, rgb: (Float, Float, Float), extent: CGRect) -> CIImage {
-        // Isolate bright highlights (>0.65)
         let thresh = CIFilter.colorMatrix()
         thresh.inputImage = ci
         let gain: CGFloat = 2.8
@@ -707,7 +1016,6 @@ final class ImagePipeline {
         add.backgroundImage = farImg
         guard let combinedGlow = add.outputImage?.cropped(to: extent) else { return ci }
 
-        // Scale glow intensity
         let scaleMat = CIFilter.colorMatrix()
         scaleMat.inputImage = combinedGlow
         let s = CGFloat(min(1.0, strength) * 0.55)

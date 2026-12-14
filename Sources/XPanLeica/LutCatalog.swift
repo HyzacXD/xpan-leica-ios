@@ -21,7 +21,7 @@ final class LutCatalog: ObservableObject {
     static let favoritesCategory = "★ Favorites"
 
     static let categories: [String] = [
-        "All", "★ Favorites", "LUNA.4I AI", "Leica", "Camera Looks", "XPan & Film",
+        "All", "★ Favorites", "Leica Neural", "Leica", "Camera Looks", "XPan & Film",
         "Film", "Cinematic", "Standard", "Portrait", "Lighting", "AI Scenes", "Log / Pro", "Custom"
     ]
 
@@ -105,7 +105,7 @@ final class LutCatalog: ObservableObject {
 
         // 2. Group remaining items into well-organized photography sections
         let orderedCats = [
-            "LUNA.4I AI", "Leica", "Camera Looks", "XPan & Film",
+            "Leica Neural", "Leica", "Camera Looks", "XPan & Film",
             "Film", "Cinematic", "Portrait", "Standard", "Lighting", "AI Scenes", "Log / Pro", "Custom"
         ]
 
@@ -127,7 +127,7 @@ final class LutCatalog: ObservableObject {
 
     static func sectionHeaderTitle(for cat: String) -> String {
         switch cat {
-        case "LUNA.4I AI": return "LUNA.4I NEURAL AI"
+        case "Leica Neural": return "LEICA NEURAL · M9 / M3 ENGINE"
         case "Leica": return "LEICA SIGNATURE & LEGENDARY M"
         case "Camera Looks": return "CAMERA LOOKS (HASSELBLAD · PORTRA · FUJI · GR)"
         case "XPan & Film": return "XPAN & ANALOG HALATION"
@@ -264,12 +264,44 @@ final class LutCatalog: ObservableObject {
     }
 
     func byKey(_ key: String) -> FilterEntry {
+        let migrated: String
+        switch key {
+        case "luna_cinema": migrated = "leica_m9_neural"
+        case "luna_vibrant": migrated = "leica_m9_vibrant"
+        case "luna_real": migrated = "leica_m3_monopan"
+        default: migrated = key
+        }
         let list = all()
-        return list.first(where: { $0.key == key }) ?? list[0]
+        return list.first(where: { $0.key == migrated }) ?? list[0]
     }
 
     func customLutEntries() -> [FilterEntry] {
         all().filter { $0.customURL != nil }
+    }
+
+    /// Loads and caches a bundled 198x198 (33^3) LUT PNG directly by filename (e.g. "cv_bixi_common.png").
+    func loadBundledCube(fileName: String) -> CubePayload? {
+        let cacheKey = "__bundled_\(fileName)"
+        lock.lock()
+        if let cached = cubeCache[cacheKey] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let base = (fileName as NSString).deletingPathExtension
+        let ext = (fileName as NSString).pathExtension.isEmpty ? "png" : (fileName as NSString).pathExtension
+        guard let url = Bundle.module.url(forResource: base, withExtension: ext, subdirectory: "luts"),
+              let data = try? Data(contentsOf: url),
+              let img = UIImage(data: data)?.cgImage,
+              let payload = Self.stripImageToCube(img, size: 33, cols: 6) else {
+            return nil
+        }
+
+        lock.lock()
+        cubeCache[cacheKey] = payload
+        lock.unlock()
+        return payload
     }
 
     func loadCube(for entry: FilterEntry) -> CubePayload? {
