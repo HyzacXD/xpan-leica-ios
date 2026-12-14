@@ -15,17 +15,26 @@
       "bundleIdentifier": "com.xpanleica.camera",
       "developerName": "HyzacXD",
       "subtitle": "Leica Color Science, XPan 65:24 & Process Zero RAW Camera",
-      "localizedDescription": "Native SwiftUI + Metal camera and photo lab for iPhone (iOS 17+) featuring authentic Leica M9/M3 color science, neural m9_distill GPU pipeline, XPan 65:24 panoramic capture, Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure Authentic Lighting, OIS Homography Night Mode stacking, Smart Long Exposure, 48MP Ultra Pixel, 251 curated LUTs & looks, and 24 Leica & XPan frames.",
+      "localizedDescription": "Native SwiftUI + Metal camera and photo lab for iPhone (iOS 17+) featuring authentic Leica M9/M3 color science, neural m9_distill GPU pipeline, XPan 65:24 panoramic capture, Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure Authentic Lighting, OIS Homography Night Mode stacking, Smart Long Exposure, 48MP Ultra Pixel, background burst/processing queue, 251 curated LUTs & looks, and 24 Leica & XPan frames.\n\nTip: To download or downgrade to an older version in Feather, tap XPan Leica → scroll to What's New → Version History → long-press any version and tap Download.",
       "iconURL": "https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/Resources/AppIcon.png",
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "1.5.2",
-      "versionDate": "2026-12-14T15:08:30Z",
-      "versionDescription": "What's Fixed & New in v1.5.2 (Build 8)\n\n1. Fixed Process Zero Photos Save Error (PHPhotosErrorDomain 3300/3000)\n• Root cause: PhotoKit's PHAssetCreationRequest rejects RAW DNG files passed as in-memory Data to .alternatePhoto (and rejects mismatched RAW+JPEG pairs when XPan 65:24 crop or a Leica frame changes JPEG dimensions), throwing PHPhotosErrorDomain error 3300.\n• Fix: Rewrote ImagePipeline.saveToPhotos to write DNGs to temporary .dng files using fileURL + shouldMoveFile = true. Uncropped/unframed shots attempt Apple's native paired RAW+JPEG save with automatic fallback, while XPan/framed shots cleanly save both the developed JPEG and standalone 12-bit Bayer DNG. Also guarded HDR gainmap attachment so mismatched gainmaps are never written to cropped/framed/RAW-developed JPEGs.\n\n2. Asynchronous Background Photo Processing Queue & Hold-to-Burst\n• Non-blocking rapid capture: Replaced single-capture blocking with a per-shot uniqueID-keyed AVCapturePhotoCaptureDelegate and a dedicated serial FIFO background processing queue (with iOS beginBackgroundTask protection so queued shots finish saving even if you lock your phone).\n• Shoot immediately after Night / HQ / HQ RAW / Ultra Pixel: As soon as sensor exposure finishes, the viewfinder unlocks right away while heavy Vision alignment, fusion, Leica M9/M3 grading, and Photos saving drain in the background.\n• Hold-to-Burst: Tap the shutter rapidly to queue consecutive shots, or press-and-hold the shutter orb in Normal/Fast mode for continuous burst capture (with a live burst shot counter inside the orb and RAM-safe queue caps).\n• Live Queue UI: Added an amber QUEUE · N status pill, spinning progress ring + numeric badge on the gallery thumbnail, and amber processing LED while background jobs drain.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5.2/XPan-Leica-iOS-1.5.2.ipa",
-      "size": 20675198,
+      "version": "1.5.3",
+      "versionDate": "2026-12-14T15:32:02Z",
+      "versionDescription": "What's Fixed in v1.5.3 (Build 9)\n\n1. Fixed Default Capture Animation Blocking Framing\n• Root cause: UserDefaults.integer(forKey: \"capture_fx\") returned 0 when unset, which matched CaptureFXStyle.filmDevelop instead of falling back to .curtain — causing every new install to freeze the viewfinder for ~1.8s after every shot.\n• Fix: Migrated default Capture FX cleanly to Curtain Shutter (instant crisp blink with zero framing lockup). Film Develop remains available as an opt-in setting under Settings / More → Capture FX.\n\n2. Fixed Weird Flipped / Inverted Overlay During Burst Mode\n• Isolated Preview vs. Full-Res Metal CIContext: Split LeicaApkEngine into separate lock-protected previewCIContext (60fps viewfinder) and ciContext (full-res background burst worker) so concurrent burst processing can never collide with live Metal isFlipped render state.\n• Stale Film-Develop Token Guard: Added a monotonic developSessionToken and burst guard so an earlier queued shot can never retroactively flash FilmDevelopOverlay (.colorInvert() negative or positive card) during or after a burst, plus clipped FilmDevelopOverlay strictly to viewfinder bounds.\n• Smoother Burst Shutter Blink: Replaced full pitch-black 180ms blackout flashes during continuous burst with a crisp subtle 35ms blink so live framing stays steady throughout rapid shots.\n\n3. Feather Repository Tip for Older Versions\n• All releases remain indexed in repo.json (versions[]). In Feather, tap XPan Leica → What's New → Version History → long-press any older version to download/downgrade.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5.3/XPan-Leica-iOS-1.5.3.ipa",
+      "size": 20678982,
       "versions": [
+        {
+          "version": "1.5.3",
+          "date": "2026-12-14T15:32:02Z",
+          "localizedDescription": "What's Fixed in v1.5.3 (Build 9)\n\n1. Fixed Default Capture Animation Blocking Framing\n• Root cause: UserDefaults.integer(forKey: \"capture_fx\") returned 0 when unset, which matched CaptureFXStyle.filmDevelop instead of falling back to .curtain — causing every new install to freeze the viewfinder for ~1.8s after every shot.\n• Fix: Migrated default Capture FX cleanly to Curtain Shutter (instant crisp blink with zero framing lockup). Film Develop remains available as an opt-in setting under Settings / More → Capture FX.\n\n2. Fixed Weird Flipped / Inverted Overlay During Burst Mode\n• Isolated Preview vs. Full-Res Metal CIContext: Split LeicaApkEngine into separate lock-protected previewCIContext (60fps viewfinder) and ciContext (full-res background burst worker) so concurrent burst processing can never collide with live Metal isFlipped render state.\n• Stale Film-Develop Token Guard: Added a monotonic developSessionToken and burst guard so an earlier queued shot can never retroactively flash FilmDevelopOverlay (.colorInvert() negative or positive card) during or after a burst, plus clipped FilmDevelopOverlay strictly to viewfinder bounds.\n• Smoother Burst Shutter Blink: Replaced full pitch-black 180ms blackout flashes during continuous burst with a crisp subtle 35ms blink so live framing stays steady throughout rapid shots.\n\n3. Feather Repository Tip for Older Versions\n• All releases remain indexed in repo.json (versions[]). In Feather, tap XPan Leica → What's New → Version History → long-press any older version to download/downgrade.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5.3/XPan-Leica-iOS-1.5.3.ipa",
+          "size": 20678982,
+          "minOSVersion": "17.0",
+          "buildVersion": "9"
+        },
         {
           "version": "1.5.2",
           "date": "2026-12-14T15:08:30Z",
@@ -85,6 +94,16 @@
   ],
   "news": [
     {
+      "title": "XPan Leica iOS v1.5.3 (Build 9)",
+      "identifier": "xpan-leica-release-v1.5.3",
+      "caption": "Fixed Default Capture Animation Blocking Framing • Fixed Weird Flipped / Inverted Overlay During Burst Mode • Feather Repository Tip for Older Versions",
+      "tintColor": "#E30613",
+      "date": "2026-12-14T15:32:02Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.3",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "XPan Leica iOS v1.5.2 (Build 8)",
       "identifier": "xpan-leica-release-v1.5.2",
       "caption": "Fixed Process Zero Photos Save Error (PHPhotosErrorDomain 3300/3000) • Asynchronous Background Photo Processing Queue & Hold-to-Burst",
@@ -92,7 +111,7 @@
       "date": "2026-12-14T15:08:30Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.2",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "XPan Leica iOS v1.5.1 (Build 7)",
@@ -121,16 +140,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-14T10:19:34Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.4",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "XPan Leica iOS v1.3 (Build 4)",
-      "identifier": "xpan-leica-release-v1.3",
-      "caption": "Release v1.3 (Build 4): GCam vertical portrait UI, 251 LUTs & LUNA.4I neural AI with grouped sections & favorites, 24 Leica & XPan frames with authentic Leica red-dot badge, forced physical Telephoto, manual Macro toggl…",
-      "tintColor": "#E30613",
-      "date": "2026-12-13T15:08:24Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.3",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
