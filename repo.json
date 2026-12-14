@@ -20,12 +20,21 @@
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "1.5.1",
-      "versionDate": "2026-12-14T14:40:35Z",
-      "versionDescription": "What's Fixed & Upgraded in v1.5.1 (Build 7)\n\n1. Fixed Process Zero Instant Crash\n• Root cause: Apple AVFoundation strictly throws NSInvalidArgumentException when capturing Bayer RAW with photoQualityPrioritization > .speed, maxPhotoDimensions above 12MP native Bayer sensor dims, or digital zoom > 1.0x.\n• Fix: captureStillPhoto now enforces .speed prioritization and native 12MP sensor dimensions for Bayer RAW, checks videoZoomFactor == 1.0 & videoScaleAndCropFactor == 1.0, and falls back cleanly to Apple ProRAW Linear DNG if zoomed in.\n\n2. True DSLR Fixed-Exposure Authentic Lighting (LIGHT)\n• Rebuilt DslrAuthenticLightingEngine as a dedicated Metal GPU optical de-HDR kernel running identically on both live 60fps viewfinder and full-resolution capture:\n  • De-HDR deep velvety shadows: Natural black anchor & optical toe (no flat smartphone shadow-lifting).\n  • Sculpted DSLR S-Curve: Steep fixed-exposure midtone contrast (1.24–1.32) with crisp, glowing highlight rolloff above 0.78.\n  • Linear-light cosine⁴ optical falloff: Directional lens light falloff paired with Vision person-masked background separation and subtractive shadow color density.\n\n3. Major Night Mode Stacking Upgrade\n• Replaced 8-bit 1080p video frame scraping with a real OIS-stabilized full-resolution still burst (6–16 OIS stills at OIS-safe 1/10s handheld / 1/2s tripod) plus a short-exposure highlight anchor (-2 EV shutter) to protect neon signs & streetlights.\n• Sharpest-frame anchor selection: Scores sharpness across all burst frames and aligns to the sharpest frame (eliminating shutter-press shake on frame 0).\n• Full 3×3 Homography Alignment: Upgraded to VNHomographicImageRegistrationRequest + CIPerspectiveTransform (handling handheld roll, pitch, yaw, and shift across the entire frame).\n• Cleaner high-res linear fusion: Higher-res 2268×3024 (or 2925×1080 XPan) fusion with tighter deep-black anchoring (targetKey = 0.068, max gain 6.5×) and Quality80 ChromaPass/LowLightPass sky denoise.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5.1/XPan-Leica-iOS-1.5.1.ipa",
-      "size": 20450902,
+      "version": "1.5.2",
+      "versionDate": "2026-12-14T15:08:30Z",
+      "versionDescription": "What's Fixed & New in v1.5.2 (Build 8)\n\n1. Fixed Process Zero Photos Save Error (PHPhotosErrorDomain 3300/3000)\n• Root cause: PhotoKit's PHAssetCreationRequest rejects RAW DNG files passed as in-memory Data to .alternatePhoto (and rejects mismatched RAW+JPEG pairs when XPan 65:24 crop or a Leica frame changes JPEG dimensions), throwing PHPhotosErrorDomain error 3300.\n• Fix: Rewrote ImagePipeline.saveToPhotos to write DNGs to temporary .dng files using fileURL + shouldMoveFile = true. Uncropped/unframed shots attempt Apple's native paired RAW+JPEG save with automatic fallback, while XPan/framed shots cleanly save both the developed JPEG and standalone 12-bit Bayer DNG. Also guarded HDR gainmap attachment so mismatched gainmaps are never written to cropped/framed/RAW-developed JPEGs.\n\n2. Asynchronous Background Photo Processing Queue & Hold-to-Burst\n• Non-blocking rapid capture: Replaced single-capture blocking with a per-shot uniqueID-keyed AVCapturePhotoCaptureDelegate and a dedicated serial FIFO background processing queue (with iOS beginBackgroundTask protection so queued shots finish saving even if you lock your phone).\n• Shoot immediately after Night / HQ / HQ RAW / Ultra Pixel: As soon as sensor exposure finishes, the viewfinder unlocks right away while heavy Vision alignment, fusion, Leica M9/M3 grading, and Photos saving drain in the background.\n• Hold-to-Burst: Tap the shutter rapidly to queue consecutive shots, or press-and-hold the shutter orb in Normal/Fast mode for continuous burst capture (with a live burst shot counter inside the orb and RAM-safe queue caps).\n• Live Queue UI: Added an amber QUEUE · N status pill, spinning progress ring + numeric badge on the gallery thumbnail, and amber processing LED while background jobs drain.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5.2/XPan-Leica-iOS-1.5.2.ipa",
+      "size": 20675198,
       "versions": [
+        {
+          "version": "1.5.2",
+          "date": "2026-12-14T15:08:30Z",
+          "localizedDescription": "What's Fixed & New in v1.5.2 (Build 8)\n\n1. Fixed Process Zero Photos Save Error (PHPhotosErrorDomain 3300/3000)\n• Root cause: PhotoKit's PHAssetCreationRequest rejects RAW DNG files passed as in-memory Data to .alternatePhoto (and rejects mismatched RAW+JPEG pairs when XPan 65:24 crop or a Leica frame changes JPEG dimensions), throwing PHPhotosErrorDomain error 3300.\n• Fix: Rewrote ImagePipeline.saveToPhotos to write DNGs to temporary .dng files using fileURL + shouldMoveFile = true. Uncropped/unframed shots attempt Apple's native paired RAW+JPEG save with automatic fallback, while XPan/framed shots cleanly save both the developed JPEG and standalone 12-bit Bayer DNG. Also guarded HDR gainmap attachment so mismatched gainmaps are never written to cropped/framed/RAW-developed JPEGs.\n\n2. Asynchronous Background Photo Processing Queue & Hold-to-Burst\n• Non-blocking rapid capture: Replaced single-capture blocking with a per-shot uniqueID-keyed AVCapturePhotoCaptureDelegate and a dedicated serial FIFO background processing queue (with iOS beginBackgroundTask protection so queued shots finish saving even if you lock your phone).\n• Shoot immediately after Night / HQ / HQ RAW / Ultra Pixel: As soon as sensor exposure finishes, the viewfinder unlocks right away while heavy Vision alignment, fusion, Leica M9/M3 grading, and Photos saving drain in the background.\n• Hold-to-Burst: Tap the shutter rapidly to queue consecutive shots, or press-and-hold the shutter orb in Normal/Fast mode for continuous burst capture (with a live burst shot counter inside the orb and RAM-safe queue caps).\n• Live Queue UI: Added an amber QUEUE · N status pill, spinning progress ring + numeric badge on the gallery thumbnail, and amber processing LED while background jobs drain.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5.2/XPan-Leica-iOS-1.5.2.ipa",
+          "size": 20675198,
+          "minOSVersion": "17.0",
+          "buildVersion": "8"
+        },
         {
           "version": "1.5.1",
           "date": "2026-12-14T14:40:35Z",
@@ -76,6 +85,16 @@
   ],
   "news": [
     {
+      "title": "XPan Leica iOS v1.5.2 (Build 8)",
+      "identifier": "xpan-leica-release-v1.5.2",
+      "caption": "Fixed Process Zero Photos Save Error (PHPhotosErrorDomain 3300/3000) • Asynchronous Background Photo Processing Queue & Hold-to-Burst",
+      "tintColor": "#E30613",
+      "date": "2026-12-14T15:08:30Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.2",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "XPan Leica iOS v1.5.1 (Build 7)",
       "identifier": "xpan-leica-release-v1.5.1",
       "caption": "Fixed Process Zero Instant Crash • True DSLR Fixed-Exposure Authentic Lighting (LIGHT) • Major Night Mode Stacking Upgrade",
@@ -83,7 +102,7 @@
       "date": "2026-12-14T14:40:35Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.1",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "XPan Leica iOS v1.5 (Build 6)",
