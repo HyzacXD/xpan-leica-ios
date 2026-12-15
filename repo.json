@@ -20,12 +20,21 @@
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "1.5.3",
-      "versionDate": "2026-12-14T15:32:02Z",
-      "versionDescription": "What's Fixed in v1.5.3 (Build 9)\n\n1. Fixed Default Capture Animation Blocking Framing\n• Root cause: UserDefaults.integer(forKey: \"capture_fx\") returned 0 when unset, which matched CaptureFXStyle.filmDevelop instead of falling back to .curtain — causing every new install to freeze the viewfinder for ~1.8s after every shot.\n• Fix: Migrated default Capture FX cleanly to Curtain Shutter (instant crisp blink with zero framing lockup). Film Develop remains available as an opt-in setting under Settings / More → Capture FX.\n\n2. Fixed Weird Flipped / Inverted Overlay During Burst Mode\n• Isolated Preview vs. Full-Res Metal CIContext: Split LeicaApkEngine into separate lock-protected previewCIContext (60fps viewfinder) and ciContext (full-res background burst worker) so concurrent burst processing can never collide with live Metal isFlipped render state.\n• Stale Film-Develop Token Guard: Added a monotonic developSessionToken and burst guard so an earlier queued shot can never retroactively flash FilmDevelopOverlay (.colorInvert() negative or positive card) during or after a burst, plus clipped FilmDevelopOverlay strictly to viewfinder bounds.\n• Smoother Burst Shutter Blink: Replaced full pitch-black 180ms blackout flashes during continuous burst with a crisp subtle 35ms blink so live framing stays steady throughout rapid shots.\n\n3. Feather Repository Tip for Older Versions\n• All releases remain indexed in repo.json (versions[]). In Feather, tap XPan Leica → What's New → Version History → long-press any older version to download/downgrade.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.5.3/XPan-Leica-iOS-1.5.3.ipa",
-      "size": 20678982,
+      "version": "1.6.0",
+      "versionDate": "2026-12-15T17:27:57Z",
+      "versionDescription": "What's New in v1.6.0 (Build 10)\n\nNight Mode stack\n• Multi-frame night capture: EV-preserving slow shutter, 5% EV-product gated frame stack, linear-light fusion, Quality80 chroma/low-light denoise and NightHighlights shoulder.\n\nLong Exposure (Ambilight)\n• Six modes: Neon Trails, Silky Water, Light Painting, Star Trails, Moving Crowd and Starry Sky, with 64×64 block motion rejection for crowds and homography-aligned star trails.\n\nLeica filter pipelines for all 251 filters\n• Faithful per-family routing: CLU1 CameraLooks with tetrahedral interpolation, M9/M10-R/M3 LeicaParams bins, SceneTransfer, and single-application Madrid finish — no double grading.\n\nTap-to-focus & AE/AF lock\n• Corrected viewfinder coordinate mapping, long-press AE/AF lock that survives the trailing tap, and manual-exposure-preserving focus locks.\n\nUltra Pixel & HQ stability\n• Capture queue hardening: continuation timeouts, exclusive-capture gate, single-buffer strip-streamed merge, and sub-pixel alignment refinement to remove edge ghosting.\n\nFixed: flipped photo overlay\n• No more rotated ghost overlay on normal photos: HDR gainmap attachment disabled on the standard path, orientation pinned in saved metadata.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.6.0/XPan-Leica-iOS-1.6.0.ipa",
+      "size": 32194078,
       "versions": [
+        {
+          "version": "1.6.0",
+          "date": "2026-12-15T17:27:57Z",
+          "localizedDescription": "What's New in v1.6.0 (Build 10)\n\nNight Mode stack\n• Multi-frame night capture: EV-preserving slow shutter, 5% EV-product gated frame stack, linear-light fusion, Quality80 chroma/low-light denoise and NightHighlights shoulder.\n\nLong Exposure (Ambilight)\n• Six modes: Neon Trails, Silky Water, Light Painting, Star Trails, Moving Crowd and Starry Sky, with 64×64 block motion rejection for crowds and homography-aligned star trails.\n\nLeica filter pipelines for all 251 filters\n• Faithful per-family routing: CLU1 CameraLooks with tetrahedral interpolation, M9/M10-R/M3 LeicaParams bins, SceneTransfer, and single-application Madrid finish — no double grading.\n\nTap-to-focus & AE/AF lock\n• Corrected viewfinder coordinate mapping, long-press AE/AF lock that survives the trailing tap, and manual-exposure-preserving focus locks.\n\nUltra Pixel & HQ stability\n• Capture queue hardening: continuation timeouts, exclusive-capture gate, single-buffer strip-streamed merge, and sub-pixel alignment refinement to remove edge ghosting.\n\nFixed: flipped photo overlay\n• No more rotated ghost overlay on normal photos: HDR gainmap attachment disabled on the standard path, orientation pinned in saved metadata.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.6.0/XPan-Leica-iOS-1.6.0.ipa",
+          "size": 32194078,
+          "minOSVersion": "17.0",
+          "buildVersion": "10"
+        },
         {
           "version": "1.5.3",
           "date": "2026-12-14T15:32:02Z",
@@ -94,6 +103,16 @@
   ],
   "news": [
     {
+      "title": "XPan Leica iOS v1.6.0 (Build 10)",
+      "identifier": "xpan-leica-release-v1.6.0",
+      "caption": "Night Mode stack • Long Exposure (Ambilight) • Leica filter pipelines for all 251 filters • Tap-to-focus & AE/AF lock • Ultra Pixel & HQ stability • Fixed: flipped photo overlay",
+      "tintColor": "#E30613",
+      "date": "2026-12-15T17:27:57Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.6.0",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "XPan Leica iOS v1.5.3 (Build 9)",
       "identifier": "xpan-leica-release-v1.5.3",
       "caption": "Fixed Default Capture Animation Blocking Framing • Fixed Weird Flipped / Inverted Overlay During Burst Mode • Feather Repository Tip for Older Versions",
@@ -101,7 +120,7 @@
       "date": "2026-12-14T15:32:02Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.3",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "XPan Leica iOS v1.5.2 (Build 8)",
@@ -130,16 +149,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-14T14:26:56Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "XPan Leica iOS v1.4 (Build 5)",
-      "identifier": "xpan-leica-release-v1.4",
-      "caption": "Genuine leica.apk Neural & Shader Pipeline (Replaces LUNA AI) • Capture Engines (Default: Hardware ISP) • Computational Modes Refactored • Top-Bar Leica Style & Authentic leica.apk Frames",
-      "tintColor": "#E30613",
-      "date": "2026-12-14T10:19:34Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.4",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
