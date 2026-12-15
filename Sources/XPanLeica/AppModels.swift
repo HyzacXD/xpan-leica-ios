@@ -55,8 +55,6 @@ enum CaptureMode: String, CaseIterable, Codable, Identifiable {
     case night = "night"
     case longExp = "long_exp"
     case doubleExp = "double_exp"
-    case liveArt = "live_art"
-    case panorama = "panorama"
 
     var id: String { rawValue }
 
@@ -70,8 +68,6 @@ enum CaptureMode: String, CaseIterable, Codable, Identifiable {
         case .night: return "NIGHT"
         case .longExp: return "LONG EXP"
         case .doubleExp: return "DOUBLE EXP"
-        case .liveArt: return "LIVE ART"
-        case .panorama: return "PANORAMA"
         }
     }
 
@@ -187,27 +183,54 @@ enum NormalAlgo: Int, CaseIterable, Codable, Identifiable {
     }
 }
 
+/// Complete leica.apk Ambilight / Long Exposure sub-modes (AmbilightEngine modes 0..5 + ambilight_parameter.xml)
 enum LongExposureMode: Int, CaseIterable, Codable, Identifiable {
-    case auto = 0
-    case lightTrails = 1
-    case silkyMotion = 2
+    case neonTrails = 0    // Engine 0: Traffic / Neon Trails (EV -1.5, 1/20s, peak-hold + mean)
+    case silkyWater = 1    // Engine 1: Silky Water / Oil Painting (AE target 40, linear temporal mean + blur)
+    case lightPainting = 2 // Engine 2: Light Painting / Light Track (ISO 50, 1/3s, zero-decay peak-hold)
+    case starTrails = 3    // Engine 3: Star Trails (ISO 800, sky-masked peak-hold, homography aligned)
+    case movingCrowd = 4   // Engine 4: Moving Crowd (ISO 800, 64x64 block motion mask + trimmed mean)
+    case starrySky = 5     // Engine 5: Starry Sky / Magic Star (ISO 800, aligned low-noise star stack)
 
     var id: Int { rawValue }
 
     var label: String {
         switch self {
-        case .auto: return "AUTO"
-        case .lightTrails: return "TRAILS"
-        case .silkyMotion: return "SILKY"
+        case .neonTrails: return "NEON"
+        case .silkyWater: return "SILKY"
+        case .lightPainting: return "LIGHT"
+        case .starTrails: return "STARS"
+        case .movingCrowd: return "CROWD"
+        case .starrySky: return "SKY"
         }
     }
 
     var fullTitle: String {
         switch self {
-        case .auto: return "Auto Smart"
-        case .lightTrails: return "Light Trails"
-        case .silkyMotion: return "Silky Motion"
+        case .neonTrails: return "Neon Trails"
+        case .silkyWater: return "Silky Water"
+        case .lightPainting: return "Light Painting"
+        case .starTrails: return "Star Trails"
+        case .movingCrowd: return "Moving Crowd"
+        case .starrySky: return "Starry Sky"
         }
+    }
+
+    /// Default capture duration (seconds) aligned with leica.apk AmbilightModule.getDuration() (porting_spec.md §2.2; 0 = manual BULB, max 60s)
+    var defaultDurationSec: Int {
+        switch self {
+        case .neonTrails: return 2
+        case .silkyWater: return 2
+        case .lightPainting: return 0 // BULB (manual stop up to 60s; 2s timed option available)
+        case .starTrails: return 30
+        case .movingCrowd: return 2
+        case .starrySky: return 2 // Spec §2.2 scene-5 default fallback (2000 ms); longer presets/BULB selectable in HUD
+        }
+    }
+
+    /// Whether this mode needs full 3x3 homography alignment when handheld (stars/sky)
+    var requiresHomography: Bool {
+        self == .starTrails || self == .starrySky
     }
 }
 
@@ -545,6 +568,7 @@ struct RenderParams: Equatable {
     var leicaStyle: LeicaGlobalStyle = .off
     var authenticLighting: Bool = false
     var sceneTier: SceneTier = .daylight
+    var isNightStack: Bool = false
     var exposureSec: Double = 1.0 / 120.0
     var zoomRatio: Float = 1.0
     var palette: PaletteSelection = PaletteSelection()
@@ -587,7 +611,7 @@ final class AppSettings: ObservableObject {
     @Published var lensSwitchFX: LensSwitchFX { didSet { UserDefaults.standard.set(lensSwitchFX.rawValue, forKey: "lens_fx") } }
     @Published var normalAlgo: NormalAlgo { didSet { UserDefaults.standard.set(normalAlgo.rawValue, forKey: "normal_algo_v2") } }
     @Published var nightSeconds: Int { didSet { UserDefaults.standard.set(nightSeconds, forKey: "night_secs") } }
-    @Published var longExpMode: LongExposureMode { didSet { UserDefaults.standard.set(longExpMode.rawValue, forKey: "long_exp_mode") } }
+    @Published var longExpMode: LongExposureMode { didSet { UserDefaults.standard.set(longExpMode.rawValue, forKey: "long_exp_mode_v2") } }
     @Published var longExpSeconds: Int { didSet { UserDefaults.standard.set(longExpSeconds, forKey: "long_exp_secs") } }
     @Published var showGrid: Bool { didSet { UserDefaults.standard.set(showGrid, forKey: "show_grid") } }
     @Published var showLevel: Bool { didSet { UserDefaults.standard.set(showLevel, forKey: "show_level") } }
@@ -629,7 +653,7 @@ final class AppSettings: ObservableObject {
         self.lensSwitchFX = LensSwitchFX(rawValue: d.integer(forKey: "lens_fx")) ?? .zoomBlur
         self.normalAlgo = NormalAlgo(rawValue: d.integer(forKey: "normal_algo_v2")) ?? .hardwareIsp
         self.nightSeconds = d.object(forKey: "night_secs") as? Int ?? 5
-        self.longExpMode = LongExposureMode(rawValue: d.integer(forKey: "long_exp_mode")) ?? .auto
+        self.longExpMode = LongExposureMode(rawValue: d.integer(forKey: "long_exp_mode_v2")) ?? .neonTrails
         self.longExpSeconds = d.object(forKey: "long_exp_secs") as? Int ?? 0
         self.showGrid = d.object(forKey: "show_grid") as? Bool ?? true
         self.showLevel = d.object(forKey: "show_level") as? Bool ?? true
@@ -662,7 +686,7 @@ final class AppSettings: ObservableObject {
 
     func cycleLongExpMode() {
         let next = (longExpMode.rawValue + 1) % LongExposureMode.allCases.count
-        longExpMode = LongExposureMode(rawValue: next) ?? .auto
+        longExpMode = LongExposureMode(rawValue: next) ?? .neonTrails
     }
 
     func isPinnedFavorite(_ key: String) -> Bool {

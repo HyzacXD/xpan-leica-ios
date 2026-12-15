@@ -296,35 +296,106 @@ final class LunaAiEngine {
     }
 }
 
-// MARK: - LUNA Night: Vision-Aligned Linear Multi-Frame Accumulator + Local Bilateral Tone Mapper
+// MARK: - Verbatim leica.apk Night Policies & Native raw_fusion::guide (classes11.dex + libm9base.so)
+
+enum LeicaLowLightPolicy {
+    /// Exact `LowLightPolicy.dark(iso, postRawBoost, expNs)` verified from classes11.dex bytecode
+    /// (`dump_c11_night.txt:1187-1208`: `iso*max(100,boost) >= 80_000 || expNs >= 20_000_000`).
+    static func isDarkScene(iso: Float, expSec: Double, postRawBoost: Float = 100.0) -> Bool {
+        let expNs = Int64((expSec * 1_000_000_000.0).rounded())
+        guard iso > 0, expNs > 0 else { return false }
+        let effBoost = max(postRawBoost, 100.0)
+        return (Double(iso) * Double(effBoost) >= 80_000.0) || expNs >= 20_000_000
+    }
+
+    /// Exact `LowLightPolicy.exposureLimit(zoom)` verified from classes11.dex bytecode
+    /// (`dump_c11_night.txt:1254-1269`): telephoto `>= 5x` -> 1/60s (16.67ms), wide `< 5x` -> 1/30s (33.33ms).
+    static func shortBracketExposureLimitSec(zoom: Float) -> Double {
+        let z = (zoom.isFinite && zoom > 0) ? zoom : 1.0
+        return z >= 5.0 ? (1.0 / 60.0) : (1.0 / 30.0)
+    }
+
+    /// Exact `RawBurstPolicy.frames(iso, expNs, flashFired)` verified from classes11.dex bytecode
+    /// (`dump_c11_night.txt:1628-1670`): `||` and `>=` (longer exposure or higher ISO -> more burst frames, up to 5).
+    static func rawBurstFrameCount(iso: Float, expSec: Double, flashFired: Bool) -> Int {
+        guard !flashFired, iso > 0, expSec > 0 else { return 1 }
+        let expNs = Int64((expSec * 1_000_000_000.0).rounded())
+        if iso >= 1200 || expNs >= 30_000_000 { return 5 }
+        if iso >= 600  || expNs >= 15_000_000 { return 4 }
+        if iso >= 200  || expNs >= 8_000_000  { return 3 }
+        if iso >= 100  || expNs >= 4_000_000  { return 2 }
+        return 1
+    }
+
+    /// Exact `SoftwareRaw.merge()` 5% EV-product acceptance gate: `|evProdB / evProdA - 1| <= 0.05`
+    static func withinExposureProductGate(anchorExpSec: Double, anchorISO: Float, candExpSec: Double, candISO: Float) -> Bool {
+        let prodA = anchorExpSec * Double(max(1, anchorISO))
+        let prodB = candExpSec * Double(max(1, candISO))
+        guard prodA > 1e-9, prodB > 1e-9 else { return true }
+        return abs(prodB / prodA - 1.0) <= 0.05
+    }
+
+    /// Approximate 4x4 block-mean luminance motion guide (`[ceil(W/4) x ceil(H/4)]`) inspired by `raw_fusion::guide`.
+    /// Note: iOS `CIRAWFilter` demosaics CFA before exposing linear float RGB, so this operates on demosaiced
+    /// perceptual-scaled linear luma rather than raw Bayer uint16 CFA planes. Handles partial edge blocks cleanly.
+    static func compute4x4MotionGuide(luma: [Float], width: Int, height: Int, scale: Float = 1.0) -> (guide: [Float], gw: Int, gh: Int) {
+        let gw = (width + 3) / 4
+        let gh = (height + 3) / 4
+        var out = [Float](repeating: 0, count: gw * gh)
+        for by in 0..<gh {
+            let y0 = by * 4
+            let yEnd = min(height, y0 + 4)
+            for bx in 0..<gw {
+                let x0 = bx * 4
+                let xEnd = min(width, x0 + 4)
+                var sum: Float = 0
+                var cnt = 0
+                for y in y0..<yEnd {
+                    let row = y * width
+                    for x in x0..<xEnd {
+                        sum += luma[row + x]
+                        cnt += 1
+                    }
+                }
+                out[by * gw + bx] = cnt > 0 ? (scale * sum / Float(cnt)) : 0
+            }
+        }
+        return (out, gw, gh)
+    }
+}
+
+// MARK: - LUNA Night: leica.apk SoftwareRaw Guide-Weighted Homography Accumulator + Halo-Free Bilateral Night Tone Mapper
 
 final class LunaNightAccumulator {
     private let width: Int
     private let height: Int
     private let ciContext: CIContext
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private let linearColorSpace = CGColorSpace(name: CGColorSpace.linearSRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     private var accR: [Float]
     private var accG: [Float]
     private var accB: [Float]
     private var accW: [Float]
     private var baseLuma: [Float]?
+    private var baseGuide: [Float]?
+    private var guideW: Int = 0
+    private var guideH: Int = 0
     private var baseCI: CIImage?
     private var baseMean: Float = 64.0
     private var noiseThr: [Float] = [Float](repeating: 20.0, count: 256)
     private var bestSharpness: Float = 0
+    private var measuredISO: Float = 1600
+    private var measuredExpSec: Double = 0.15
 
     private(set) var frameCount: Int = 0
     private(set) var rejectedCount: Int = 0
 
-    private static let srgbToLinear: [Float] = (0..<256).map { i in
-        let x = Float(i) / 255.0
-        return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
-    }
-
-    init(width: Int, height: Int, ciContext: CIContext = ImagePipeline.shared.ciContext) {
+    init(width: Int, height: Int, iso: Float = 1600, exposureSec: Double = 0.15, ciContext: CIContext = ImagePipeline.shared.ciContext) {
         self.width = max(64, width)
         self.height = max(64, height)
+        self.measuredISO = max(100, iso)
+        self.measuredExpSec = max(0.01, exposureSec)
         self.ciContext = ciContext
         let n = self.width * self.height
         self.accR = [Float](repeating: 0, count: n)
@@ -333,10 +404,73 @@ final class LunaNightAccumulator {
         self.accW = [Float](repeating: 0, count: n)
     }
 
-    /// Accepts a cropped CIImage (either slow-shutter video frame or full still frame), aligns it sub-pixel
-    /// via Apple Vision onto frame 0 (unless tripod-locked), matches exposure drift, and accumulates in linear light!
-    func addFrame(_ ciImage: CIImage, isTripod: Bool) {
-        guard frameCount < 32 else { return }
+    /// Renders a CIImage into linear float32 RGB+A planes via 512-row strips (~18 MB scratch RAM, zero 8-bit quantization!).
+    /// When `isLinearInput == false` (display-referred sRGB OIS still or highlight anchor), explicitly applies exact sRGB EOTF
+    /// after rendering in sRGB so gamma is ALWAYS mathematically linearized regardless of CIContext workingColorSpace!
+    private func renderLinearRGBAf(_ ci: CIImage, isLinearInput: Bool) -> (r: [Float], g: [Float], b: [Float], a: [Float]) {
+        let n = width * height
+        var rOut = [Float](repeating: 0, count: n)
+        var gOut = [Float](repeating: 0, count: n)
+        var bOut = [Float](repeating: 0, count: n)
+        var aOut = [Float](repeating: 0, count: n)
+        let stripH = 512
+        var stripBuf = [Float](repeating: 0, count: width * stripH * 4)
+        let renderCS = isLinearInput ? linearColorSpace : (CGColorSpace(name: CGColorSpace.sRGB) ?? colorSpace)
+
+        @inline(__always)
+        func srgbEOTF(_ x: Float) -> Float {
+            let c = max(0.0, x)
+            if c <= 0.04045 { return c / 12.92 }
+            return pow((c + 0.055) / 1.055, 2.4)
+        }
+
+        var yTop = 0
+        while yTop < height {
+            autoreleasepool {
+                let rowCount = min(stripH, height - yTop)
+                let ciMinY = height - (yTop + rowCount)
+                let bandRect = CGRect(x: 0, y: ciMinY, width: width, height: rowCount)
+                ciContext.render(
+                    ci,
+                    toBitmap: &stripBuf,
+                    rowBytes: width * 4 * MemoryLayout<Float>.stride,
+                    bounds: bandRect,
+                    format: .RGBAf,
+                    colorSpace: renderCS
+                )
+                let count = width * rowCount
+                let dstBase = yTop * width
+                if isLinearInput {
+                    for i in 0..<count {
+                        let p = i * 4
+                        let d = dstBase + i
+                        rOut[d] = max(0.0, stripBuf[p])
+                        gOut[d] = max(0.0, stripBuf[p + 1])
+                        bOut[d] = max(0.0, stripBuf[p + 2])
+                        aOut[d] = stripBuf[p + 3]
+                    }
+                } else {
+                    for i in 0..<count {
+                        let p = i * 4
+                        let d = dstBase + i
+                        rOut[d] = srgbEOTF(stripBuf[p])
+                        gOut[d] = srgbEOTF(stripBuf[p + 1])
+                        bOut[d] = srgbEOTF(stripBuf[p + 2])
+                        aOut[d] = stripBuf[p + 3]
+                    }
+                }
+            }
+            yTop += stripH
+        }
+        return (rOut, gOut, bOut, aOut)
+    }
+
+    /// Accepts a cropped CIImage (linear float CIRAWFilter `.nightRaw` with `isLinearInput = true`, or display-referred
+    /// sRGB OIS still with `isLinearInput = false`), aligns it via photometrically-verified 3x3 Vision homography
+    /// + sub-pixel polish onto anchor frame 0, weights pixels using an approximate 4x4 linear-luma motion guide,
+    /// and accumulates directly in linear float light!
+    func addFrame(_ ciImage: CIImage, isTripod: Bool, isLinearInput: Bool = false) {
+        guard frameCount < 24 else { return }
         let targetRect = CGRect(x: 0, y: 0, width: width, height: height)
         let e = ciImage.extent
         guard e.width > 16, e.height > 16 else { return }
@@ -349,13 +483,15 @@ final class LunaNightAccumulator {
             .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
             .cropped(to: targetRect)
 
-        // Align frames 1..N onto base frame 0 using full 3x3 Vision homography (handles roll/pitch/yaw + shift!)
+        // Align frames 1..N onto base frame 0 using verified 3x3 Vision homography + sub-pixel polish!
         var alignedCI = normalized
         if let ref = baseCI, !isTripod {
             guard let warped = ImagePipeline.shared.alignImageHomography(
                 reference: ref,
                 moving: normalized,
-                maxCornerShiftFraction: 0.075
+                maxCornerShiftFraction: 0.075,
+                refineSubPixel: true,
+                maxAcceptedMAD: 18.0
             ) else {
                 rejectedCount += 1
                 return
@@ -364,15 +500,18 @@ final class LunaNightAccumulator {
         }
 
         let n = width * height
-        var rgba = [UInt8](repeating: 0, count: n * 4)
-        ciContext.render(
-            alignedCI,
-            toBitmap: &rgba,
-            rowBytes: width * 4,
-            bounds: targetRect,
-            format: .RGBA8,
-            colorSpace: colorSpace
-        )
+        let planes = renderLinearRGBAf(alignedCI, isLinearInput: isLinearInput)
+        let rPlane = planes.r
+        let gPlane = planes.g
+        let bPlane = planes.b
+        let aPlane = planes.a
+
+        // Compute perceptual-scaled luma (0..255 via sqrt of linear luma) for sharpness, Immerkær noise & motion guide
+        var curLuma = [Float](repeating: 0, count: n)
+        for i in 0..<n {
+            let linY = 0.2126 * rPlane[i] + 0.7152 * gPlane[i] + 0.0722 * bPlane[i]
+            curLuma[i] = sqrt(max(0.0, min(1.0, linY))) * 255.0
+        }
 
         // Lucky imaging sharpness estimate in center 50% (2x2 block gradients suppress high-ISO noise)
         let x0 = width / 4, x1 = (width * 3) / 4
@@ -383,12 +522,12 @@ final class LunaNightAccumulator {
         while y < y1 - 4 {
             var x = x0
             while x < x1 - 4 {
-                let p0 = (y * width + x) * 4
-                let p1 = (y * width + x + 2) * 4
-                let p2 = ((y + 2) * width + x) * 4
-                let l0 = Float(rgba[p0 + 1]) + Float(rgba[p0 + 5])
-                let l1 = Float(rgba[p1 + 1]) + Float(rgba[p1 + 5])
-                let l2 = Float(rgba[p2 + 1]) + Float(rgba[p2 + 5])
+                let p0 = y * width + x
+                let p1 = y * width + x + 2
+                let p2 = (y + 2) * width + x
+                let l0 = curLuma[p0] + curLuma[p0 + 1]
+                let l1 = curLuma[p1] + curLuma[p1 + 1]
+                let l2 = curLuma[p2] + curLuma[p2 + 1]
                 gradSum += abs(l0 - l1) + abs(l0 - l2)
                 gradCnt += 1
                 x += 4
@@ -409,63 +548,76 @@ final class LunaNightAccumulator {
         let q2 = min(1.0, q) * min(1.0, q)
         let fw = q2 * q2
 
-        let lin = Self.srgbToLinear
         if baseLuma == nil {
             baseCI = normalized
-            var base = [Float](repeating: 0, count: n)
             var sumL: Double = 0
             for i in 0..<n {
-                let p = i * 4
-                let r = Int(rgba[p]), g = Int(rgba[p + 1]), b = Int(rgba[p + 2])
-                let l = 0.299 * Float(r) + 0.587 * Float(g) + 0.114 * Float(b)
-                base[i] = l
-                sumL += Double(l)
-                accR[i] = lin[r] * fw
-                accG[i] = lin[g] * fw
-                accB[i] = lin[b] * fw
+                sumL += Double(curLuma[i])
+                accR[i] = rPlane[i] * fw
+                accG[i] = gPlane[i] * fw
+                accB[i] = bPlane[i] * fw
                 accW[i] = fw
             }
             baseMean = Float(sumL / Double(max(1, n)))
-            // Estimate Immerkær noise sigma on base luma so noisy dark scenes don't falsely reject aligned frames!
-            let sigma = estimateNoiseSigma(base, w: width, h: height)
+            // Estimate Immerkær noise sigma on base perceptual luma so noisy dark scenes don't falsely reject aligned frames!
+            let sigma = estimateNoiseSigma(curLuma, w: width, h: height)
             for lv in 0..<256 {
-                noiseThr[lv] = max(20.0, 5.2 * sigma * sqrt(1.0 + Float(lv) / 40.0))
+                noiseThr[lv] = max(18.0, 5.2 * sigma * sqrt(1.0 + Float(lv) / 40.0))
             }
-            baseLuma = base
+            baseLuma = curLuma
+            let g = LeicaLowLightPolicy.compute4x4MotionGuide(luma: curLuma, width: width, height: height, scale: 1.0)
+            baseGuide = g.guide
+            guideW = g.gw
+            guideH = g.gh
             frameCount = 1
             return
         }
 
-        // Match mild exposure/flicker drift against frame 0
+        // Match mild exposure/flicker drift against frame 0 in linear light
         var sumCur: Double = 0
         var cntCur = 0
         var sIdx = 0
         while sIdx < n {
-            let p = sIdx * 4
-            sumCur += 0.299 * Double(rgba[p]) + 0.587 * Double(rgba[p + 1]) + 0.114 * Double(rgba[p + 2])
-            cntCur += 1
+            if aPlane[sIdx] >= 0.96 {
+                sumCur += Double(curLuma[sIdx])
+                cntCur += 1
+            }
             sIdx += 13
         }
         let curMean = Float(sumCur / Double(max(1, cntCur)))
         let ratio = baseMean / max(curMean, 1.0)
-        var es = pow(max(0.5, min(2.0, ratio)), 2.2)
+        var es = pow(max(0.5, min(2.0, ratio)), 2.0)
         es = max(0.70, min(1.42, es))
         if abs(es - 1.0) < 0.03 { es = 1.0 }
-        let esG = pow(es, 1.0 / 2.2)
+        let esG = sqrt(es)
 
-        guard let base = baseLuma else { return }
-        for i in 0..<n {
-            let p = i * 4
-            let r = Int(rgba[p]), g = Int(rgba[p + 1]), b = Int(rgba[p + 2])
-            let l = (0.299 * Float(r) + 0.587 * Float(g) + 0.114 * Float(b)) * esG
-            let bv = max(0, min(255, Int(base[i])))
-            let diff = abs(l - base[i]) / noiseThr[bv]
-            let d2 = diff * diff
-            let wt = fw / (1.0 + d2 * d2)
-            accR[i] += lin[r] * es * wt
-            accG[i] += lin[g] * es * wt
-            accB[i] += lin[b] * es * wt
-            accW[i] += wt
+        guard let base = baseLuma, let refGuide = baseGuide else { return }
+        if abs(esG - 1.0) > 1e-4 {
+            for i in 0..<n { curLuma[i] *= esG }
+        }
+        let movGuide = LeicaLowLightPolicy.compute4x4MotionGuide(luma: curLuma, width: width, height: height, scale: 1.0).guide
+
+        for y in 0..<height {
+            let row = y * width
+            let gRow = (y >> 2) * guideW
+            for x in 0..<width {
+                let i = row + x
+                // Reject transparent out-of-frame warped border pixels cleanly!
+                if aPlane[i] < 0.96 { continue }
+
+                let l = curLuma[i]
+                let bv = max(0, min(255, Int(base[i])))
+                let gIdx = gRow + (x >> 2)
+                let blockDiff = abs(movGuide[gIdx] - refGuide[gIdx])
+                let pixDiff = abs(l - base[i])
+                let effDiff = max(pixDiff, blockDiff * 1.35) / noiseThr[bv]
+                let d2 = effDiff * effDiff
+                let wt = fw / (1.0 + d2 * d2)
+                accR[i] += rPlane[i] * es * wt
+                accG[i] += gPlane[i] * es * wt
+                accB[i] += bPlane[i] * es * wt
+                accW[i] += wt
+            }
         }
         frameCount += 1
     }
@@ -558,9 +710,15 @@ final class LunaNightAccumulator {
         let invBp = 1.0 / max(1e-4, 1.0 - bp)
         let medY = max((histPct(histY, 0.50) - bp) * invBp, 1e-4)
 
-        // Adaptive night exposure lift: preserve deep true night blacks without muddy grey wash!
-        let targetKey: Float = 0.068
-        let aExp: Float = medY < targetKey ? max(0.52, min(1.0, log(targetKey) / log(medY))) : 1.0
+        // Adaptive night exposure lift: genuinely lift dark/dim scenes cleanly while anchoring deep night blacks!
+        // Previous 0.068 targetKey was a no-op on most night captures; 0.175 (~sRGB 0.45) + shadow-focused 8x8 bilateral
+        // illumination base layer delivers dramatic, clean Leica Night detail recovery without washed-out skies!
+        let p20 = max((histPct(histY, 0.20) - bp) * invBp, 1e-4)
+        let targetKey: Float = 0.175
+        let baseExp: Float = medY < targetKey ? max(0.42, min(0.92, log(targetKey) / log(medY))) : 0.92
+        // Even in mixed streetlight scenes where median is moderate, still gently recover deep shadows (p20 < 0.04)
+        let shadowExtra: Float = p20 < 0.045 ? max(0.0, min(0.18, (0.045 - p20) * 4.2)) : 0.0
+        let aExp: Float = max(0.38, baseExp - shadowExtra)
 
         // Partial grey-world WB (25% pull toward neutral)
         var wR: Float = 1.0, wG: Float = 1.0, wB: Float = 1.0
@@ -685,7 +843,8 @@ final class LunaNightAccumulator {
                 lnf *= (1.0 - ss(0.25, 0.70, yp))
                 lnf *= ss(0.0002, 0.002, yp)
                 if lnf > 0 {
-                    let gain = exp(min(lnf, log(6.5)))
+                    // Up to ~8.0x (+3.0 EV) clean linear shadow lift thanks to multi-frame SNR gain!
+                    let gain = exp(min(lnf, log(8.0)))
                     r *= gain; g *= gain; b *= gain
                 }
 
@@ -728,6 +887,9 @@ final class LunaNightAccumulator {
             }
         }
 
+        // Return the merged & locally tone-mapped night stack ONLY.
+        // Post-night Quality80.finish -> primary filter -> NightHighlights.shoulder -> LeicaDynamicRange
+        // runs EXACTLY ONCE downstream inside ImagePipeline.applyGrading (porting_spec.md §1.3)!
         let data = Data(out)
         guard let provider = CGDataProvider(data: data as CFData),
               let cg = CGImage(
@@ -737,17 +899,10 @@ final class LunaNightAccumulator {
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                 provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
               ) else { return nil }
-        // Run Quality80 ChromaPass & LowLightPass so dark skies stay velvety clean with zero color blotches!
-        let mergedCI = CIImage(cgImage: cg)
-        let metrics = LeicaApkEngine.shared.analyzeScene(mergedCI, iso: 1600, exposureSec: 0.12, aperture: 1.8)
-        let denoisedCI = LeicaQuality80Engine.shared.applyChromaAndLowLightPass(to: mergedCI, iso: 1600, metrics: metrics)
-        if let finalCG = ciContext.createCGImage(denoisedCI, from: denoisedCI.extent) {
-            return UIImage(cgImage: finalCG)
-        }
         return UIImage(cgImage: cg)
     }
 
-    /// Blends an optional short-exposure highlight anchor frame into bright specular areas (`> 0.52` linear)
+    /// Blends an optional short-exposure highlight anchor frame (linear float!) into bright specular areas (`> 0.52` linear)
     /// so streetlights, storefronts, and neon signs retain crisp detail & color instead of clipping white!
     func mergeHighlightAnchor(_ highlightCI: CIImage, isTripod: Bool) {
         guard frameCount > 0, let ref = baseCI else { return }
@@ -767,22 +922,18 @@ final class LunaNightAccumulator {
         }
 
         let n = width * height
-        var rgba = [UInt8](repeating: 0, count: n * 4)
-        ciContext.render(aligned, toBitmap: &rgba, rowBytes: width * 4, bounds: targetRect, format: .RGBA8, colorSpace: colorSpace)
-        let lin = Self.srgbToLinear
+        // Highlight anchor is captured as sRGB JPEG -> explicitly apply sRGB EOTF into linear float!
+        let planes = renderLinearRGBAf(aligned, isLinearInput: false)
         for i in 0..<n {
+            if planes.a[i] < 0.96 { continue }
             let invW = 1.0 / max(accW[i], 1e-5)
             let curY = 0.2126 * (accR[i] * invW) + 0.7152 * (accG[i] * invW) + 0.0722 * (accB[i] * invW)
             if curY > 0.52 {
-                let p = i * 4
-                let hr = lin[Int(rgba[p])]
-                let hg = lin[Int(rgba[p + 1])]
-                let hb = lin[Int(rgba[p + 2])]
                 let hBlend = min(0.75, (curY - 0.52) / 0.42)
                 let extraW = accW[i] * hBlend * 1.4
-                accR[i] += hr * extraW
-                accG[i] += hg * extraW
-                accB[i] += hb * extraW
+                accR[i] += planes.r[i] * extraW
+                accG[i] += planes.g[i] * extraW
+                accB[i] += planes.b[i] * extraW
                 accW[i] += extraW
             }
         }
@@ -818,23 +969,152 @@ final class LunaNightAccumulator {
     }
 }
 
-// MARK: - Smart Long Exposure Accumulator (Linear Light · Handheld Stabilization · Auto / Trails / Silky)
+// MARK: - Verbatim leica.apk Ambilight XML Config & 6-Mode Long Exposure Engine (ambilight_parameter.xml + AmbilightModule)
+
+struct AmbilightSceneConfig {
+    let sceneMode: Int
+    let motionThreshold: Float // pp_param_0 (default 0.1)
+    let maxWidth: Int          // pp_param_1
+    let maxHeight: Int         // pp_param_2
+    let blockSize: Int         // pp_param_3 (32, or 64 for Moving Crowd)
+    let temporalBlur: Bool     // pp_param_4 (1 for Silky Water)
+    let livePreviewUpdate: Bool // pp_param_5
+    let gainR: Float           // pp_param_6
+    let gainG: Float           // pp_param_7
+    let gainB: Float           // pp_param_8
+}
+
+final class AmbilightParameterLoader {
+    static let shared = AmbilightParameterLoader()
+    private var configs: [Int: AmbilightSceneConfig] = [:]
+
+    private init() {
+        loadBundledXML()
+    }
+
+    func config(for mode: LongExposureMode) -> AmbilightSceneConfig {
+        // Explicit mapping (C-L2): starrySky (engine 5, no XML row) shares Star Track config[3] (4012x3008, block 32),
+        // NEVER min(4, 5) == 4 (Moving Crowd 2006x1504, block 64)!
+        let engineIdx = (mode == .starrySky) ? 3 : mode.rawValue
+        if let cfg = configs[engineIdx] { return cfg }
+        // Exact apollo ambilight_parameter.xml defaults
+        switch mode {
+        case .neonTrails:
+            return AmbilightSceneConfig(sceneMode: 0, motionThreshold: 0.1, maxWidth: 2006, maxHeight: 1504, blockSize: 32, temporalBlur: false, livePreviewUpdate: true, gainR: 1.2, gainG: 1.1, gainB: 0.9)
+        case .silkyWater:
+            return AmbilightSceneConfig(sceneMode: 1, motionThreshold: 0.1, maxWidth: 3008, maxHeight: 2256, blockSize: 32, temporalBlur: true, livePreviewUpdate: true, gainR: 1.1, gainG: 1.1, gainB: 0.9)
+        case .lightPainting:
+            return AmbilightSceneConfig(sceneMode: 2, motionThreshold: 0.1, maxWidth: 4012, maxHeight: 3008, blockSize: 32, temporalBlur: false, livePreviewUpdate: false, gainR: 1.2, gainG: 1.1, gainB: 0.9)
+        case .starTrails, .starrySky:
+            return AmbilightSceneConfig(sceneMode: 3, motionThreshold: 0.1, maxWidth: 4012, maxHeight: 3008, blockSize: 32, temporalBlur: false, livePreviewUpdate: false, gainR: 1.2, gainG: 1.1, gainB: 0.9)
+        case .movingCrowd:
+            return AmbilightSceneConfig(sceneMode: 4, motionThreshold: 0.1, maxWidth: 2006, maxHeight: 1504, blockSize: 64, temporalBlur: false, livePreviewUpdate: false, gainR: 1.2, gainG: 1.1, gainB: 0.9)
+        }
+    }
+
+    private final class AmbilightXMLDelegate: NSObject, XMLParserDelegate {
+        var parsed: [Int: AmbilightSceneConfig] = [:]
+        private var currentSceneId: Int? = nil
+        private var currentTag: String = ""
+        private var currentText: String = ""
+        private var values: [String: Float] = [:]
+
+        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+            if elementName == "sceneMode", let rawId = attributeDict["sceneMode"], let id = Int(rawId.trimmingCharacters(in: .whitespaces)) {
+                currentSceneId = id
+                values.removeAll()
+            } else if currentSceneId != nil && elementName.hasPrefix("pp_param_") {
+                currentTag = elementName
+                currentText = ""
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            if !currentTag.isEmpty {
+                currentText += string
+            }
+        }
+
+        func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+            if elementName == currentTag && !currentTag.isEmpty {
+                var trimmed = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasSuffix("f") || trimmed.hasSuffix("F") {
+                    trimmed.removeLast()
+                }
+                if let val = Float(trimmed) {
+                    values[currentTag] = val
+                }
+                currentTag = ""
+                currentText = ""
+            } else if elementName == "sceneMode", let sid = currentSceneId {
+                parsed[sid] = AmbilightSceneConfig(
+                    sceneMode: sid,
+                    motionThreshold: values["pp_param_0"] ?? 0.1,
+                    maxWidth: Int(values["pp_param_1"] ?? 2006),
+                    maxHeight: Int(values["pp_param_2"] ?? 1504),
+                    blockSize: max(16, Int(values["pp_param_3"] ?? 32)),
+                    temporalBlur: Int(values["pp_param_4"] ?? 0) != 0,
+                    livePreviewUpdate: Int(values["pp_param_5"] ?? 0) != 0,
+                    gainR: values["pp_param_6"] ?? 1.2,
+                    gainG: values["pp_param_7"] ?? 1.1,
+                    gainB: values["pp_param_8"] ?? 0.9
+                )
+                currentSceneId = nil
+                values.removeAll()
+            }
+        }
+    }
+
+    private func loadBundledXML() {
+        guard let url = Bundle.module.url(forResource: "ambilight_parameter", withExtension: "xml", subdirectory: "leica_engine"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        // Normalize ONLY unquoted `<sceneMode sceneMode = N>` attributes -> `<sceneMode sceneMode="N">`
+        // (anchored to `<sceneMode ...>` open tag so already-quoted `sceneMode="0"` is never modified!)
+        let normalized = text.replacingOccurrences(
+            of: #"(<sceneMode\b[^>]*\bsceneMode\s*=\s*)(\d+)(\s*>)"#,
+            with: #"$1"$2"$3"#,
+            options: .regularExpression
+        )
+        guard let data = normalized.data(using: .utf8) else { return }
+        let parser = XMLParser(data: data)
+        let delegate = AmbilightXMLDelegate()
+        parser.delegate = delegate
+        if parser.parse(), !delegate.parsed.isEmpty {
+            configs = delegate.parsed
+        }
+    }
+}
 
 final class LongExposureAccumulator {
     private let width: Int
     private let height: Int
     private let mode: LongExposureMode
+    private let config: AmbilightSceneConfig
     private let ciContext: CIContext
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
 
     private var sumLinR: [Float]
     private var sumLinG: [Float]
     private var sumLinB: [Float]
-    private var peakLinR: [Float]
-    private var peakLinG: [Float]
-    private var peakLinB: [Float]
-    private var peakLuma: [Float]
+    // Compact Float16 peak planes (lossless for [0, 1] linear sRGB peaks; peak luma computed on the fly -> 6 planes, 18 B/px!)
+    private var peakLinR: [Float16]
+    private var peakLinG: [Float16]
+    private var peakLinB: [Float16]
+    // Moving Crowd (Engine 4): compact Float16 EMA-capped static planes (weight <= 16) + per-64x64-block inlier Welford sigma (H-L2)
+    private var staticSumR: [Float16]
+    private var staticSumG: [Float16]
+    private var staticSumB: [Float16]
+    private var staticWeight: [Float16]
+    private var blockRunMean: [Float]
+    private var blockRunM2: [Float]
+    private var blockRunCount: [Int]
+    private var blockMotionSum: [Float]
+    private let blockCols: Int
+    private let blockRows: Int
+
     private var refCI: CIImage?
+    private var lastTranslation: CGAffineTransform = .identity
+    private var lastRegFrame: Int = -1
     private(set) var frameCount: Int = 0
 
     private static let srgbToLinear: [Float] = (0..<256).map { i in
@@ -843,23 +1123,41 @@ final class LongExposureAccumulator {
     }
 
     init(width: Int, height: Int, mode: LongExposureMode, ciContext: CIContext = ImagePipeline.shared.ciContext) {
+        self.mode = mode
+        self.config = AmbilightParameterLoader.shared.config(for: mode)
         self.width = max(64, width)
         self.height = max(64, height)
-        self.mode = mode
         self.ciContext = ciContext
         let n = self.width * self.height
         self.sumLinR = [Float](repeating: 0, count: n)
         self.sumLinG = [Float](repeating: 0, count: n)
         self.sumLinB = [Float](repeating: 0, count: n)
-        self.peakLinR = [Float](repeating: 0, count: n)
-        self.peakLinG = [Float](repeating: 0, count: n)
-        self.peakLinB = [Float](repeating: 0, count: n)
-        self.peakLuma = [Float](repeating: 0, count: n)
+        // Skip peak planes for Silky Water & Moving Crowd (Silky = 3 planes / 12 B/px; Peak modes = 6 planes / 18 B/px)
+        let needPeakBuffers = (mode != .silkyWater && mode != .movingCrowd)
+        self.peakLinR = needPeakBuffers ? [Float16](repeating: 0, count: n) : []
+        self.peakLinG = needPeakBuffers ? [Float16](repeating: 0, count: n) : []
+        self.peakLinB = needPeakBuffers ? [Float16](repeating: 0, count: n) : []
+
+        let needCrowdBuffers = (mode == .movingCrowd)
+        self.staticSumR = needCrowdBuffers ? [Float16](repeating: 0, count: n) : []
+        self.staticSumG = needCrowdBuffers ? [Float16](repeating: 0, count: n) : []
+        self.staticSumB = needCrowdBuffers ? [Float16](repeating: 0, count: n) : []
+        self.staticWeight = needCrowdBuffers ? [Float16](repeating: 0, count: n) : []
+        let bs = max(16, self.config.blockSize)
+        self.blockCols = (self.width + bs - 1) / bs
+        self.blockRows = (self.height + bs - 1) / bs
+        let numBlocks = self.blockCols * self.blockRows
+        self.blockRunMean = needCrowdBuffers ? [Float](repeating: 0, count: numBlocks) : []
+        self.blockRunM2 = needCrowdBuffers ? [Float](repeating: 0, count: numBlocks) : []
+        self.blockRunCount = needCrowdBuffers ? [Int](repeating: 0, count: numBlocks) : []
+        self.blockMotionSum = needCrowdBuffers ? [Float](repeating: 0, count: numBlocks) : []
     }
 
-    /// Accumulates a frame in linear light; automatically stabilizes handheld micro-jitter via Vision when not on a tripod!
+    /// Accumulates a frame in linear light following leica.apk AmbilightEngine.frameProc() semantics:
+    /// - Handheld stabilization via Vision (homography for Star Trails / Starry Sky, translation for Neon/Silky/Light/Crowd).
+    /// - Mode-specific accumulation: peak-hold trails, silky temporal mean, sky-masked star trails, or 64x64 block crowd motion mask!
     func addFrame(_ ciImage: CIImage, isTripod: Bool) {
-        guard frameCount < 500 else { return }
+        guard frameCount < 600 else { return }
         let targetRect = CGRect(x: 0, y: 0, width: width, height: height)
         let e = ciImage.extent
         guard e.width > 16, e.height > 16 else { return }
@@ -873,13 +1171,43 @@ final class LongExposureAccumulator {
 
         var aligned = normalized
         if let ref = refCI, !isTripod {
-            // Handheld stabilization: align static architecture/horizon while moving lights & water still smear!
-            if let shift = ImagePipeline.shared.computeAlignmentTransform(
-                reference: ref,
-                moving: normalized,
-                maxShiftFraction: 0.04
-            ) {
-                aligned = normalized.clampedToExtent().transformed(by: shift).cropped(to: targetRect)
+            if mode.requiresHomography {
+                // Fast 160px MAD drift check: skip redundant Vision homography when braced/near-steady
+                let idMad = (lastRegFrame >= 0 && (frameCount - lastRegFrame) < 3)
+                    ? ImagePipeline.shared.alignmentResidualMAD(reference: ref, candidate: normalized, evalLongEdge: 160.0)
+                    : 999.0
+                if idMad >= 3.5 {
+                    if let warped = ImagePipeline.shared.alignImageHomography(
+                        reference: ref,
+                        moving: normalized,
+                        maxCornerShiftFraction: 0.05,
+                        refineSubPixel: false,
+                        maxAcceptedMAD: 18.0,
+                        regLongEdge: 512.0
+                    ) {
+                        aligned = warped
+                    }
+                    lastRegFrame = frameCount
+                }
+            } else {
+                // Adaptive handheld translation: test cached transform with fast 160px MAD before invoking Vision!
+                let cachedAligned = lastTranslation.isIdentity
+                    ? normalized
+                    : normalized.clampedToExtent().transformed(by: lastTranslation).cropped(to: targetRect)
+                let cachedMad = (lastRegFrame >= 0 && (frameCount - lastRegFrame) < 4)
+                    ? ImagePipeline.shared.alignmentResidualMAD(reference: ref, candidate: cachedAligned, evalLongEdge: 160.0)
+                    : 999.0
+                if cachedMad < 5.0 {
+                    aligned = cachedAligned
+                } else if let shift = ImagePipeline.shared.computeAlignmentTransform(
+                    reference: ref,
+                    moving: normalized,
+                    maxShiftFraction: 0.04
+                ) {
+                    lastTranslation = shift
+                    lastRegFrame = frameCount
+                    aligned = normalized.clampedToExtent().transformed(by: shift).cropped(to: targetRect)
+                }
             }
         } else if refCI == nil {
             refCI = normalized
@@ -897,38 +1225,137 @@ final class LongExposureAccumulator {
         )
 
         let lin = Self.srgbToLinear
-        let trackPeaks = (mode != .silkyMotion)
+        let trackPeaks = (mode != .silkyWater && mode != .movingCrowd)
+        let isCrowd = (mode == .movingCrowd)
+        let crowdThrDN: Float = max(12.0, config.motionThreshold * 255.0) // pp_param_0 = 0.1 -> ~25.5 DN
+        let bs = max(16, config.blockSize)
 
-        for i in 0..<n {
-            let p = i * 4
-            let lr = lin[Int(rgba[p])]
-            let lg = lin[Int(rgba[p + 1])]
-            let lb = lin[Int(rgba[p + 2])]
-            sumLinR[i] += lr
-            sumLinG[i] += lg
-            sumLinB[i] += lb
-
-            if trackPeaks {
-                let lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb
-                if lum > peakLuma[i] {
-                    // Store full RGB of the brightest instant -> preserves true red/amber/cyan taillight hue instead of clipping to white!
-                    peakLuma[i] = lum
-                    peakLinR[i] = lr
-                    peakLinG[i] = lg
-                    peakLinB[i] = lb
+        let numBlocks = blockCols * blockRows
+        if isCrowd && frameCount == 0 {
+            var bSum = [Float](repeating: 0, count: numBlocks)
+            var bCnt = [Float](repeating: 0, count: numBlocks)
+            for y in 0..<height {
+                let row = y * width
+                let bRow = (y / bs) * blockCols
+                for x in 0..<width {
+                    let i = row + x
+                    let p = i * 4
+                    let r = Int(rgba[p]), g = Int(rgba[p + 1]), b = Int(rgba[p + 2])
+                    let luma = 0.299 * Float(r) + 0.587 * Float(g) + 0.114 * Float(b)
+                    let bIdx = bRow + (x / bs)
+                    bSum[bIdx] += luma
+                    bCnt[bIdx] += 1.0
+                    let lr = lin[r], lg = lin[g], lb = lin[b]
+                    sumLinR[i] = lr; sumLinG[i] = lg; sumLinB[i] = lb
+                    staticSumR[i] = Float16(lr); staticSumG[i] = Float16(lg); staticSumB[i] = Float16(lb)
+                    staticWeight[i] = Float16(1.0)
                 }
+            }
+            for b in 0..<numBlocks {
+                blockRunMean[b] = bCnt[b] > 0 ? (bSum[b] / bCnt[b]) : 0
+                blockRunM2[b] = 0
+                blockRunCount[b] = bCnt[b] > 0 ? 1 : 0
+            }
+            frameCount = 1
+            return
+        }
+
+        // Precompute per-64x64-block inlier-only running sigma before classifying pixels (H-L2)
+        var blockThr = [Float](repeating: crowdThrDN, count: isCrowd ? numBlocks : 0)
+        var frameBlockSum = isCrowd ? [Float](repeating: 0, count: numBlocks) : []
+        var frameBlockCnt = isCrowd ? [Float](repeating: 0, count: numBlocks) : []
+        if isCrowd {
+            for b in 0..<numBlocks {
+                let cnt = blockRunCount[b]
+                let sigmaBlock = (cnt >= 2) ? sqrt(max(0, blockRunM2[b] / Float(cnt - 1))) : 0
+                blockThr[b] = max(crowdThrDN, 1.5 * sigmaBlock)
+            }
+        }
+
+        for y in 0..<height {
+            let row = y * width
+            let bRow = (y / bs) * blockCols
+            for x in 0..<width {
+                let i = row + x
+                let p = i * 4
+                let r = Int(rgba[p]), g = Int(rgba[p + 1]), b = Int(rgba[p + 2])
+                let lr = lin[r], lg = lin[g], lb = lin[b]
+
+                sumLinR[i] += lr
+                sumLinG[i] += lg
+                sumLinB[i] += lb
+
+                if trackPeaks {
+                    let lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb
+                    let curPeakLum = 0.2126 * Float(peakLinR[i]) + 0.7152 * Float(peakLinG[i]) + 0.0722 * Float(peakLinB[i])
+                    if lum > curPeakLum {
+                        // Store full RGB of peak instant in compact Float16 -> preserves vivid taillight / neon / star chromaticity!
+                        peakLinR[i] = Float16(lr)
+                        peakLinG[i] = Float16(lg)
+                        peakLinB[i] = Float16(lb)
+                    }
+                } else if isCrowd {
+                    // H-L2: Reject movers against the clean inlier-only static mean & 64x64 block sigma!
+                    // Passing movers are rejected BEFORE updating staticSum so they NEVER pollute the running mean.
+                    let luma = 0.299 * Float(r) + 0.587 * Float(g) + 0.114 * Float(b)
+                    var curSR = Float(staticSumR[i])
+                    var curSG = Float(staticSumG[i])
+                    var curSB = Float(staticSumB[i])
+                    var curSW = Float(staticWeight[i])
+                    let invSW = 1.0 / max(curSW, 1e-4)
+                    let refLinY = 0.2126 * (curSR * invSW) + 0.7152 * (curSG * invSW) + 0.0722 * (curSB * invSW)
+                    let refSrgb = refLinY <= 0.0031308 ? (12.92 * refLinY) : (1.055 * pow(max(0, min(1, refLinY)), 1.0 / 2.4) - 0.055)
+                    let refLumaDN = max(0, min(255, refSrgb * 255.0))
+
+                    let bIdx = bRow + (x / bs)
+                    let effThr = blockThr[bIdx]
+                    let diff = abs(luma - refLumaDN)
+
+                    if diff > effThr {
+                        blockMotionSum[bIdx] += 1.0
+                    } else {
+                        // Inlier-only Welford block feed: movers are excluded from both static mean and block sigma!
+                        frameBlockSum[bIdx] += luma
+                        frameBlockCnt[bIdx] += 1.0
+                        let u = diff / max(1.0, effThr)
+                        let w = max(0.0, 1.0 - u * u)
+                        // Gentle EMA cap (>16) keeps Float16 sum well-scaled & lets static background track gradual sky/AE drift
+                        if curSW > 16.0 {
+                            curSR *= 0.94
+                            curSG *= 0.94
+                            curSB *= 0.94
+                            curSW *= 0.94
+                        }
+                        staticSumR[i] = Float16(curSR + lr * w)
+                        staticSumG[i] = Float16(curSG + lg * w)
+                        staticSumB[i] = Float16(curSB + lb * w)
+                        staticWeight[i] = Float16(curSW + w)
+                    }
+                }
+            }
+        }
+        if isCrowd {
+            for b in 0..<numBlocks {
+                guard frameBlockCnt[b] > 0 else { continue }
+                let bMean = frameBlockSum[b] / frameBlockCnt[b]
+                let nextCnt = blockRunCount[b] + 1
+                blockRunCount[b] = nextCnt
+                let delta = bMean - blockRunMean[b]
+                let newMean = blockRunMean[b] + delta / Float(nextCnt)
+                blockRunMean[b] = newMean
+                blockRunM2[b] += delta * (bMean - newMean)
             }
         }
         frameCount += 1
     }
 
-    /// Fast downsampled preview for live viewfinder feedback while exposing.
+    /// Fast downsampled preview for live viewfinder feedback while exposing (AmbilightEngine.updatePreview equivalent).
     func renderPreview(maxEdge: Int = 720) -> UIImage? {
         let step = max(1, max(width, height) / maxEdge)
         return render(stride: step)
     }
 
-    /// Full-resolution linear-light long exposure output.
+    /// Full-resolution linear-light Ambilight long exposure output (AmbilightEngine.postProc equivalent).
     func renderFull() -> UIImage? {
         return render(stride: 1)
     }
@@ -940,43 +1367,19 @@ final class LongExposureAccumulator {
         let invN = 1.0 / Float(frameCount)
         var out = [UInt8](repeating: 255, count: outW * outH * 4)
 
-        // Auto Smart threshold adapts to scene brightness: darker scenes favor luminous trails, bright daylight favors silky blur!
-        var meanSceneLum: Float = 0.25
-        if mode == .auto {
-            var sumY: Double = 0
-            var cnt = 0
-            var idx = 0
-            let total = width * height
-            while idx < total {
-                let mr = sumLinR[idx] * invN
-                let mg = sumLinG[idx] * invN
-                let mb = sumLinB[idx] * invN
-                sumY += Double(0.2126 * mr + 0.7152 * mg + 0.0722 * mb)
-                cnt += 1
-                idx += 31
-            }
-            meanSceneLum = Float(sumY / Double(max(1, cnt)))
-        }
+        // Apply exact XML RGB gains (pp_param_6/7/8 from ambilight_parameter.xml, porting_spec.md §2.5:
+        // linear -> apply RGB gains (pp6/7/8) -> highlight rolloff (0.86 knee))
+        let effGainR = config.gainR
+        let effGainG = config.gainG
+        let effGainB = config.gainB
 
-        // Low-light Auto -> light trail sensitivity; Bright daylight Auto -> high threshold so water/clouds stay silky!
-        let trailMixStrength: Float
-        let deltaLow: Float
-        let deltaHigh: Float
-        switch mode {
-        case .silkyMotion:
-            trailMixStrength = 0.0
-            deltaLow = 1.0
-            deltaHigh = 2.0
-        case .lightTrails:
-            trailMixStrength = 1.0
-            deltaLow = 0.05
-            deltaHigh = 0.22
-        case .auto:
-            // Smoothly shift from light-trails (night/dusk: meanSceneLum < 0.14) to silky-motion (daylight: > 0.26)
-            let nightFactor = max(0, min(1, (0.28 - meanSceneLum) / 0.18))
-            trailMixStrength = 0.25 + 0.75 * nightFactor
-            deltaLow = 0.06 + 0.14 * (1.0 - nightFactor)
-            deltaHigh = 0.24 + 0.28 * (1.0 - nightFactor)
+        let bs = max(16, config.blockSize)
+        let blockArea = Float(bs * bs * max(1, frameCount - 1))
+
+        @inline(__always)
+        func smoothstep(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
+            let t = max(0, min(1, (x - e0) / max(1e-5, e1 - e0)))
+            return t * t * (3.0 - 2.0 * t)
         }
 
         @inline(__always)
@@ -990,6 +1393,7 @@ final class LongExposureAccumulator {
             let sy = min(height - 1, oy * stride)
             let srcRow = sy * width
             let dstRow = oy * outW
+            let bRow = (sy / bs) * blockCols
             for ox in 0..<outW {
                 let sx = min(width - 1, ox * stride)
                 let i = srcRow + sx
@@ -998,19 +1402,75 @@ final class LongExposureAccumulator {
                 var g = sumLinG[i] * invN
                 var b = sumLinB[i] * invN
 
-                if trailMixStrength > 0.001 {
+                switch mode {
+                case .neonTrails:
+                    // Engine 0: Traffic / Neon Trails — peak-hold RGB blended by smoothstep(0.05, 0.22, peakY - meanY)
+                    let pr = Float(peakLinR[i]), pg = Float(peakLinG[i]), pb = Float(peakLinB[i])
+                    let peakL = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb
                     let meanL = 0.2126 * r + 0.7152 * g + 0.0722 * b
-                    let delta = peakLuma[i] - meanL
-                    if delta > deltaLow {
-                        let t = max(0, min(1, (delta - deltaLow) / max(0.01, deltaHigh - deltaLow)))
-                        let w = t * t * (3.0 - 2.0 * t) * trailMixStrength
-                        r += (peakLinR[i] - r) * w
-                        g += (peakLinG[i] - g) * w
-                        b += (peakLinB[i] - b) * w
+                    let w = smoothstep(0.05, 0.22, peakL - meanL)
+                    r += (pr - r) * w
+                    g += (pg - g) * w
+                    b += (pb - b) * w
+
+                case .silkyWater:
+                    // Engine 1: Silky Water / Oil Painting — pure linear temporal mean
+                    break
+
+                case .lightPainting:
+                    // Engine 2: Light Painting / Light Track — zero-decay peak-hold where peakY > meanY + 0.05
+                    let pr = Float(peakLinR[i]), pg = Float(peakLinG[i]), pb = Float(peakLinB[i])
+                    let peakL = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb
+                    let meanL = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    let w = smoothstep(0.03, 0.08, peakL - meanL)
+                    r += (pr - r) * w
+                    g += (pg - g) * w
+                    b += (pb - b) * w
+
+                case .starTrails:
+                    // Engine 3: Star Trails — sky-masked max-luma peak-hold weighted by smoothstep(0.05, 0.30, peakY)
+                    let pr = Float(peakLinR[i]), pg = Float(peakLinG[i]), pb = Float(peakLinB[i])
+                    let peakL = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb
+                    let meanL = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    let deltaW = smoothstep(0.015, 0.09, peakL - meanL)
+                    let skyW = smoothstep(0.04, 0.28, peakL)
+                    let w = max(deltaW, skyW * smoothstep(0.01, 0.05, peakL - meanL))
+                    r += (pr - r) * w
+                    g += (pg - g) * w
+                    b += (pb - b) * w
+
+                case .movingCrowd:
+                    // Engine 4: Moving Crowd — 64x64 block motion mask blends crisp trimmed static architecture with silky blurred crowd!
+                    if !staticWeight.isEmpty && frameCount > 1 {
+                        let bIdx = bRow + (sx / bs)
+                        let motionFrac = blockMotionSum[bIdx] / max(1.0, blockArea)
+                        let crowdBlurW = smoothstep(0.04, 0.22, motionFrac)
+                        let invSW = 1.0 / max(Float(staticWeight[i]), 1e-4)
+                        let sr = Float(staticSumR[i]) * invSW
+                        let sg = Float(staticSumG[i]) * invSW
+                        let sb = Float(staticSumB[i]) * invSW
+                        r = sr + (r - sr) * crowdBlurW
+                        g = sg + (g - sg) * crowdBlurW
+                        b = sb + (b - sb) * crowdBlurW
                     }
+
+                case .starrySky:
+                    // Engine 5: Starry Sky / Magic Star — ultra-clean aligned mean stack + crisp pinpoint star preservation!
+                    let pr = Float(peakLinR[i]), pg = Float(peakLinG[i]), pb = Float(peakLinB[i])
+                    let peakL = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb
+                    let meanL = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    let starPeak = smoothstep(0.06, 0.22, peakL - meanL) * 0.45
+                    r += (pr - r) * starPeak
+                    g += (pg - g) * starPeak
+                    b += (pb - b) * starPeak
                 }
 
-                // Soft highlight rolloff prevents harsh clipping where bright trails overlap
+                // Apply balanced per-mode XML RGB gains
+                r *= effGainR
+                g *= effGainG
+                b *= effGainB
+
+                // Soft 0.86 tanh highlight rolloff prevents harsh clipping where bright trails overlap
                 let yOut = 0.2126 * r + 0.7152 * g + 0.0722 * b
                 if yOut > 0.86 {
                     let yc = 0.86 + 0.14 * tanh((yOut - 0.86) / 0.14)

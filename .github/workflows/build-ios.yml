@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - "repo.json"
       - "README.md"
+      - "UPLOAD.md"
+      - "CODE_REVIEW_*.md"
       - "scripts/**"
       - ".github/workflows/update-feather-repo.yml"
   workflow_dispatch:

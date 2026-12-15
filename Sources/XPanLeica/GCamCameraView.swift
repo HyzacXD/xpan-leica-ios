@@ -11,6 +11,7 @@ struct GCamCameraView: View {
     // Active capture & control states
     @State private var activeMode: CaptureMode = .normal
     @State private var manualParams = ManualCamParams()
+    @State private var suppressManualParamsSync = false
     @State private var palette = PaletteSelection()
     @State private var adjust = ColorAdjust()
 
@@ -34,7 +35,8 @@ struct GCamCameraView: View {
 
     // Viewfinder HUD states
     @State private var focusPoint: CGPoint? = nil
-    @State private var focusLocked = false
+    @State private var focusDimmed = false
+    @State private var focusDimWork: DispatchWorkItem? = nil
     @State private var showZoomHud = false
     @State private var zoomHudTimer: Timer?
     @State private var pinchBaseZoom: CGFloat = 1.0
@@ -211,11 +213,31 @@ struct GCamCameraView: View {
         .onChange(of: settings.masterLensLabel) { _, _ in syncRenderParams() }
         .onChange(of: palette) { _, _ in syncRenderParams() }
         .onChange(of: adjust) { _, _ in syncRenderParams() }
-        .onChange(of: manualParams) { _, newVal in camera.applyManualParams(newVal) }
+        .onChange(of: manualParams) { _, newVal in
+            if suppressManualParamsSync {
+                suppressManualParamsSync = false
+                return
+            }
+            camera.applyManualParams(newVal)
+        }
         .onChange(of: camera.curtainFlashToken) { _, _ in triggerCurtainFlash() }
         .onChange(of: camera.lastSavedThumbnail) { _, _ in bounceThumb() }
         .onChange(of: camera.lastErrorToast) { _, msg in
             if let m = msg { showToast(m) }
+        }
+        .onChange(of: camera.isTapFocusActive) { _, active in
+            if !active && !camera.isAeAfLocked {
+                focusDimWork?.cancel()
+                withAnimation(.easeOut(duration: 0.25)) {
+                    focusPoint = nil
+                    focusDimmed = false
+                }
+            }
+        }
+        .onChange(of: camera.tapFocusSettled) { _, settled in
+            if settled && !camera.isAeAfLocked {
+                scheduleFocusReticleDim()
+            }
         }
         .fullScreenCover(isPresented: $showSettings) {
             SettingsView(
@@ -297,11 +319,18 @@ struct GCamCameraView: View {
                 ) {
                     camera.cycleFlash()
                 }
-                Button {
-                    AudioHapticsEngine.shared.playFilterTick()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                        closeOtherSheets(except: .more)
-                        showMoreSheet.toggle()
+                Menu {
+                    ForEach(CaptureBody.allCases) { b in
+                        Button {
+                            AudioHapticsEngine.shared.playFilterTick()
+                            settings.body = b
+                        } label: {
+                            if settings.body == b {
+                                Label("\(b.pillLabel) (\(b.badgeLabel))", systemImage: "checkmark")
+                            } else {
+                                Text("\(b.pillLabel) (\(b.badgeLabel))")
+                            }
+                        }
                     }
                 } label: {
                     HStack(spacing: 3) {
@@ -443,9 +472,9 @@ struct GCamCameraView: View {
                         Text("· \(camera.sceneTier.label)")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundColor(.white.opacity(0.8))
-                        Text("· \(camera.isAeAfLocked ? "LOCK" : "AF-C")")
+                        Text("· \(camera.isAeAfLocked ? "LOCK" : (camera.isTapFocusActive ? "AF-S" : "AF-C"))")
                             .font(.system(size: 9.5, weight: .bold))
-                            .foregroundColor(camera.isAeAfLocked ? XPanTheme.amber : Color(red: 0.486, green: 1.0, blue: 0.541))
+                            .foregroundColor(camera.isAeAfLocked ? XPanTheme.amber : (camera.isTapFocusActive ? XPanTheme.orange : Color(red: 0.486, green: 1.0, blue: 0.541)))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
@@ -729,31 +758,6 @@ struct GCamCameraView: View {
                     }
                 }
 
-                // Panorama XPAN gyro guide strip
-                if camera.panoActive {
-                    VStack {
-                        Spacer()
-                        VStack(spacing: 6) {
-                            Text("PAN SMOOTHLY → (\(camera.panoFramesCaptured)/5)")
-                                .font(.system(size: 11, weight: .bold))
-                                .tracking(1.6)
-                                .foregroundColor(.white)
-                            GeometryReader { g in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.white.opacity(0.22))
-                                    Capsule().fill(XPanTheme.orange)
-                                        .frame(width: max(18, g.size.width * CGFloat(abs(camera.panoYawProgress))))
-                                }
-                            }
-                            .frame(width: vfSize.width * 0.65, height: 5)
-                        }
-                        .padding(10)
-                        .background(Color.black.opacity(0.60))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .padding(.bottom, 14)
-                    }
-                }
-
                 // 3x3 Rule of Thirds Grid
                 if settings.showGrid && !camera.isCapturing {
                     GridOverlay3x3()
@@ -764,10 +768,14 @@ struct GCamCameraView: View {
                     SpiritLevelOverlay(levelState: camera.levelState)
                 }
 
-                // Focus Reticle (White focusing -> Green tap lock -> Amber AE/AF LOCK)
+                // Focus Reticle (White focusing -> Green real hardware lock -> Amber AE/AF LOCK)
                 if let pt = focusPoint {
-                    FocusReticleView(locked: focusLocked, isAeAfLocked: camera.isAeAfLocked)
-                        .position(pt)
+                    FocusReticleView(
+                        locked: camera.tapFocusSettled,
+                        isAeAfLocked: camera.isAeAfLocked,
+                        dimmed: focusDimmed && !camera.isAeAfLocked
+                    )
+                    .position(pt)
                 }
 
                 // In-Camera Cutscenes: Film Develop (never shown during burst), HQ Multi-Frame, LUNA Night, Curtain, Lens Shutter
@@ -1072,7 +1080,7 @@ struct GCamCameraView: View {
                     modeTabButton("LONG EXP", active: activeMode == .longExp) {
                         selectGCamTab(body: settings.body, mode: .longExp)
                     }
-                    modeTabButton("MORE ▾", active: showMoreSheet || activeMode == .doubleExp || activeMode == .panorama || activeMode == .liveArt || activeMode == .fast) {
+                    modeTabButton("MORE ▾", active: showMoreSheet || activeMode == .doubleExp || activeMode == .fast) {
                         AudioHapticsEngine.shared.playFilterTick()
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                             closeOtherSheets(except: .more)
@@ -1100,7 +1108,7 @@ struct GCamCameraView: View {
     }
 
     private var shutterOrbButton: some View {
-        let isStopAction = camera.isCapturing && (activeMode == .night || activeMode == .longExp || activeMode == .panorama)
+        let isStopAction = camera.isCapturing && (activeMode == .night || activeMode == .longExp)
         let supportsBurst = (activeMode == .normal || activeMode == .fast) && !camera.isCapturing
         return ZStack {
             Circle()
@@ -1627,7 +1635,7 @@ struct GCamCameraView: View {
         }
     }
 
-    // MARK: - 7. Quick Settings ("More") 3-Column Sheet (MenuSheet.kt)
+    // MARK: - 7. Quick Settings ("More") Simplified 3-Column Sheet
 
     private func quickMenuSheet() -> some View {
         let cols = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
@@ -1636,26 +1644,6 @@ struct GCamCameraView: View {
                 .fill(Color.white.opacity(0.30))
                 .frame(width: 40, height: 4)
                 .padding(.top, 10)
-
-            // Aspect Ratio Quick Selector Bar
-            HStack(spacing: 6) {
-                ForEach(CaptureBody.allCases) { b in
-                    let sel = (settings.body == b)
-                    Button {
-                        AudioHapticsEngine.shared.playFilterTick()
-                        settings.body = b
-                    } label: {
-                        Text(b.badgeLabel)
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundColor(sel ? .black : .white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background(sel ? XPanTheme.orange : Color.white.opacity(0.10))
-                            .clipShape(Capsule())
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
 
             LazyVGrid(columns: cols, spacing: 14) {
                 menuDisc("Engine", subtitle: settings.normalAlgo.shortTag, icon: "cpu", active: settings.normalAlgo != .hardwareIsp, accent: XPanTheme.amber) {
@@ -1666,9 +1654,8 @@ struct GCamCameraView: View {
                 menuDisc("Fast Mode", subtitle: "ZSL", icon: "hare.fill", active: activeMode == .fast) {
                     toggleMode(.fast)
                 }
-                menuDisc("Panorama", subtitle: "XPAN 65:24", icon: "pano.fill", active: activeMode == .panorama) {
-                    settings.body = .xpan
-                    toggleMode(.panorama)
+                menuDisc("Double Exp", subtitle: "2-Shot", icon: "square.on.square", active: activeMode == .doubleExp) {
+                    toggleMode(.doubleExp)
                 }
                 menuDisc("High Quality", subtitle: "LUNA HQ", icon: "sparkles", active: activeMode == .hq) {
                     toggleMode(.hq)
@@ -1679,36 +1666,18 @@ struct GCamCameraView: View {
                 menuDisc("Ultra Pixel", subtitle: "Super-Res", icon: "plus.magnifyingglass", active: activeMode == .up) {
                     toggleMode(.up)
                 }
-                menuDisc("Double Exp", subtitle: "2-Shot", icon: "square.on.square", active: activeMode == .doubleExp) {
-                    toggleMode(.doubleExp)
-                }
-                menuDisc("Live Art", subtitle: "Motion", icon: "livephoto", active: activeMode == .liveArt) {
-                    toggleMode(.liveArt)
-                }
                 menuDisc("LUNA Night", subtitle: "\(settings.nightSeconds)s", icon: "moon.stars.fill", active: activeMode == .night) {
                     toggleMode(.night)
                 }
-                menuDisc("Long Exp", subtitle: "Light Trail", icon: "rays", active: activeMode == .longExp) {
+                menuDisc("Long Exp", subtitle: settings.longExpMode.label, icon: "rays", active: activeMode == .longExp) {
                     toggleMode(.longExp)
                 }
                 menuDisc("Self-Timer", subtitle: selfTimerEnabled ? "\(Int(selfTimerWindSec))s" : "Lever", icon: "timer", active: selfTimerEnabled) {
                     selfTimerEnabled.toggle()
                     showMoreSheet = false
                 }
-                menuDisc("Frames", subtitle: settings.frameStyle.shortTag, icon: "photo.artframe", active: settings.autoFrame) {
-                    showMoreSheet = false
-                    showFramePicker = true
-                }
-                menuDisc("Capture FX", subtitle: settings.captureFX == .filmDevelop ? "Film" : "Curtain", icon: "film", active: settings.captureFX == .filmDevelop) {
-                    settings.captureFX = settings.captureFX == .filmDevelop ? .curtain : .filmDevelop
-                    showToast("Capture FX: \(settings.captureFX.label)")
-                }
                 menuDisc("3×3 Grid", subtitle: settings.showGrid ? "On" : "Off", icon: "grid", active: settings.showGrid) {
                     settings.showGrid.toggle()
-                }
-                menuDisc("Photo Lab", subtitle: "Gallery", icon: "wand.and.stars", active: false) {
-                    showMoreSheet = false
-                    showPhotoLab = true
                 }
             }
             .padding(.horizontal, 14)
@@ -1817,34 +1786,54 @@ struct GCamCameraView: View {
     }
 
     private func handleViewfinderTap(at pt: CGPoint, in size: CGSize) {
+        guard !camera.isCapturing else { return }
+        focusDimWork?.cancel()
         if camera.isAeAfLocked {
             // Tapping while AE/AF Locked unlocks and resumes continuous AF-C immediately!
             camera.resumeContinuousAF()
-            withAnimation { focusPoint = nil }
+            withAnimation(.easeOut(duration: 0.2)) {
+                focusPoint = nil
+                focusDimmed = false
+            }
             AudioHapticsEngine.shared.hapticLight()
             showToast("AF-C Continuous Resumed")
             return
         }
+        // Sync manualFocus UI back to AF without triggering a side-channel applyManualParams race!
+        if manualParams.manualFocus >= 0 {
+            suppressManualParamsSync = true
+            manualParams.manualFocus = -1
+        }
+        focusDimmed = false
         focusPoint = pt
-        focusLocked = false
-        let norm = CGPoint(x: max(0, min(1, pt.x / max(1, size.width))), y: max(0, min(1, pt.y / max(1, size.height))))
-        camera.tapToFocus(at: norm)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
-            withAnimation { focusLocked = true }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-            if !camera.isAeAfLocked {
-                withAnimation { focusPoint = nil }
-            }
-        }
+        camera.tapToFocus(at: pt, in: size)
+        scheduleFocusReticleDim()
     }
 
     private func handleViewfinderLongPress(at pt: CGPoint, in size: CGSize) {
+        guard !camera.isCapturing else { return }
+        focusDimWork?.cancel()
+        if manualParams.manualFocus >= 0 {
+            suppressManualParamsSync = true
+            manualParams.manualFocus = -1
+        }
+        focusDimmed = false
         focusPoint = pt
-        focusLocked = true
-        let norm = CGPoint(x: max(0, min(1, pt.x / max(1, size.width))), y: max(0, min(1, pt.y / max(1, size.height))))
-        camera.lockAeAf(at: norm)
+        camera.lockAeAf(at: pt, in: size)
         showToast("AE/AF LOCK — Tap screen to unlock")
+    }
+
+    private func scheduleFocusReticleDim() {
+        focusDimWork?.cancel()
+        let work = DispatchWorkItem {
+            if !camera.isAeAfLocked {
+                withAnimation(.easeOut(duration: 0.35)) {
+                    focusDimmed = true
+                }
+            }
+        }
+        focusDimWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
     }
 
     private func revealZoomHud() {
@@ -2229,6 +2218,7 @@ struct SpiritLevelOverlay: View {
 struct FocusReticleView: View {
     let locked: Bool
     let isAeAfLocked: Bool
+    let dimmed: Bool
 
     var body: some View {
         VStack(spacing: 4) {
@@ -2241,19 +2231,27 @@ struct FocusReticleView: View {
                     .background(XPanTheme.amber)
                     .clipShape(Capsule())
             }
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(
-                    isAeAfLocked ? XPanTheme.amber : (locked ? Color(red: 0.486, green: 1.0, blue: 0.541) : Color.white),
-                    lineWidth: isAeAfLocked ? 2.2 : 1.8
-                )
-                .frame(width: locked ? 58 : 72, height: locked ? 58 : 72)
-                .animation(.spring(response: 0.22, dampingFraction: 0.72), value: locked)
+            ZStack {
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(
+                        isAeAfLocked ? XPanTheme.amber : (locked ? Color(red: 0.486, green: 1.0, blue: 0.541) : Color.white),
+                        lineWidth: isAeAfLocked ? 2.2 : 1.8
+                    )
+                // Center crosshair dot
+                Circle()
+                    .fill(isAeAfLocked ? XPanTheme.amber : (locked ? Color(red: 0.486, green: 1.0, blue: 0.541) : Color.white))
+                    .frame(width: 4, height: 4)
+            }
+            .frame(width: locked ? 58 : 74, height: locked ? 58 : 74)
+            .animation(.spring(response: 0.20, dampingFraction: 0.72), value: locked)
         }
+        .opacity(dimmed ? 0.32 : 1.0)
         .allowsHitTesting(false)
     }
 }
 
-/// Native UIKit Tap + Long-Press recognizer on the viewfinder so single-tap focuses & tap-and-hold locks AE/AF at exact touch coordinates.
+/// Native UIKit Tap + Long-Press recognizer on the viewfinder:
+/// Instant single-tap response (zero long-press failure delay!) + clean 0.45s tap-and-hold AE/AF Lock.
 struct ViewfinderTouchOverlay: UIViewRepresentable {
     let onTap: (CGPoint) -> Void
     let onLongPress: (CGPoint) -> Void
@@ -2263,10 +2261,24 @@ struct ViewfinderTouchOverlay: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let v = UIView()
         v.backgroundColor = .clear
+        v.isUserInteractionEnabled = true
+        v.isMultipleTouchEnabled = true
+
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.numberOfTapsRequired = 1
+        tap.numberOfTouchesRequired = 1
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+
         let lp = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
-        lp.minimumPressDuration = 0.42
-        tap.require(toFail: lp)
+        lp.minimumPressDuration = 0.45
+        lp.allowableMovement = 14
+        lp.cancelsTouchesInView = false
+        lp.delegate = context.coordinator
+
+        context.coordinator.tapRecognizer = tap
+        context.coordinator.longPressRecognizer = lp
+
         v.addGestureRecognizer(tap)
         v.addGestureRecognizer(lp)
         return v
@@ -2277,9 +2289,12 @@ struct ViewfinderTouchOverlay: UIViewRepresentable {
         context.coordinator.onLongPress = onLongPress
     }
 
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onTap: (CGPoint) -> Void
         var onLongPress: (CGPoint) -> Void
+        weak var tapRecognizer: UITapGestureRecognizer?
+        weak var longPressRecognizer: UILongPressGestureRecognizer?
+        private var suppressTapUntil: CFAbsoluteTime = 0
 
         init(onTap: @escaping (CGPoint) -> Void, onLongPress: @escaping (CGPoint) -> Void) {
             self.onTap = onTap
@@ -2287,13 +2302,36 @@ struct ViewfinderTouchOverlay: UIViewRepresentable {
         }
 
         @objc func handleTap(_ gr: UITapGestureRecognizer) {
+            guard gr.state == .ended else { return }
+            // Never let a trailing tap undo a long-press AE/AF lock (C-T2)!
+            guard CFAbsoluteTimeGetCurrent() >= suppressTapUntil else { return }
+            if let lpState = longPressRecognizer?.state, lpState == .began || lpState == .changed {
+                return
+            }
             onTap(gr.location(in: gr.view))
         }
 
         @objc func handleLongPress(_ gr: UILongPressGestureRecognizer) {
-            if gr.state == .began {
+            switch gr.state {
+            case .began:
+                suppressTapUntil = CFAbsoluteTimeGetCurrent() + 0.55
+                tapRecognizer?.isEnabled = false
+                tapRecognizer?.isEnabled = true
                 onLongPress(gr.location(in: gr.view))
+            case .changed, .ended:
+                suppressTapUntil = max(suppressTapUntil, CFAbsoluteTimeGetCurrent() + 0.30)
+            default:
+                break
             }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            // Allow pinch-to-zoom MagnificationGesture alongside tap/long-press, but never tap+longPress together
+            if (gestureRecognizer === tapRecognizer && otherGestureRecognizer === longPressRecognizer) ||
+               (gestureRecognizer === longPressRecognizer && otherGestureRecognizer === tapRecognizer) {
+                return false
+            }
+            return true
         }
     }
 }

@@ -340,32 +340,15 @@ struct FilterLibrarySheet: View {
     }
 
     static func subtitle(for e: FilterEntry) -> String {
-        if e.isLunaAi {
-            switch e.aiMode {
-            case LeicaApkEngine.modeM3Monopan:
-                return "M3Mono Silver-Halide · m3.bin + S-Curve + Bilinear Grain"
-            case LeicaApkEngine.modeM9Vibrant:
-                return "M9 Neural · Aspect-Fit MPSGraph + B43 + Exact Daylight"
-            default:
-                return "M9 Legendary · FilmInput + m9_distill + LCT1 + StockShading"
-            }
-        }
-        if e.key.hasPrefix("cl_") {
-            return "CameraLook · Exact ToneCatalog Curves & 3-Band Film Grain"
-        }
         if e.customURL != nil { return "Imported .cube 3D LUT" }
         if e.savedPreset != nil { return "Saved Custom Recipe" }
-        if e.xpan != nil { return "XPan Analog Halation & Film Math" }
-        if e.preset == "original" { return "Unprocessed sensor output" }
-        return e.cat
+        return LeicaFilterPipeline.resolve(for: e).shortDescription
     }
 
     static func badge(for e: FilterEntry) -> String? {
-        if e.aiMode == LeicaApkEngine.modeM3Monopan { return "M3" }
-        if e.isLunaAi { return "M9" }
-        if e.key.hasPrefix("cl_") { return "TONE" }
         if e.customURL != nil { return "CUBE" }
-        return nil
+        if e.savedPreset != nil { return "RECIPE" }
+        return LeicaFilterPipeline.resolve(for: e).badge
     }
 }
 

@@ -5,9 +5,9 @@
     <key>CFBundleDisplayName</key>
     <string>XPan Leica</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.5.3</string>
+    <string>1.6.0</string>
     <key>CFBundleVersion</key>
-    <string>9</string>
+    <string>10</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UIStatusBarStyle</key>
