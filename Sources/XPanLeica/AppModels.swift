@@ -33,6 +33,18 @@ enum CaptureBody: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    var menuTitle: String {
+        switch self {
+        case .xpan: return "65:24 · XPAN"
+        case .photo43: return "4:3 · Full Sensor"
+        case .ratio32: return "3:2 · Classic"
+        case .ratio169: return "16:9 · Widescreen"
+        case .ratio11: return "1:1 · Square"
+        }
+    }
+
+    static let photoAspectRatios: [CaptureBody] = [.photo43, .ratio32, .ratio169, .ratio11]
+
     var aspectRatio: CGFloat {
         switch self {
         case .xpan: return 65.0 / 24.0
@@ -44,6 +56,63 @@ enum CaptureBody: String, CaseIterable, Codable, Identifiable {
     }
 
     var isXPan: Bool { self == .xpan }
+}
+
+/// Gravity-derived physical camera orientation (works even when iOS Portrait Orientation Lock is enabled).
+enum DeviceCaptureOrientation: Int, Equatable, Sendable {
+    case portrait = 0           // Upright portrait (earpiece top, gravity -Y)
+    case landscapeLeft = 1      // Turned 90° CCW (earpiece left, power button top, gravity -X)
+    case landscapeRight = 2     // Turned 90° CW (earpiece right, volume buttons top, gravity +X)
+    case portraitUpsideDown = 3 // Upside down (earpiece bottom, gravity +Y)
+
+    var isLandscape: Bool {
+        self == .landscapeLeft || self == .landscapeRight
+    }
+
+    /// Hardware `AVCaptureConnection.videoRotationAngle` for `photoOutput` so JPEG & DNG save right-side-up.
+    func photoRotationAngle(isFrontCamera: Bool) -> CGFloat {
+        switch self {
+        case .portrait: return 90
+        case .portraitUpsideDown: return 270
+        case .landscapeLeft: return isFrontCamera ? 180 : 0
+        case .landscapeRight: return isFrontCamera ? 0 : 180
+        }
+    }
+
+    /// Maps a portrait-locked `videoOutput` CIImage (videoRotationAngle = 90) into gravity-upright orientation.
+    var videoBufferToUprightOrientation: CGImagePropertyOrientation {
+        switch self {
+        case .portrait: return .up
+        case .landscapeLeft: return .left
+        case .landscapeRight: return .right
+        case .portraitUpsideDown: return .down
+        }
+    }
+
+    /// Inverse UIImage.Orientation to display a gravity-upright CGImage right-side-up inside the portrait-locked viewfinder.
+    var uprightToPortraitScreenUIImageOrientation: UIImage.Orientation {
+        switch self {
+        case .portrait: return .up
+        case .landscapeLeft: return .right
+        case .landscapeRight: return .left
+        case .portraitUpsideDown: return .down
+        }
+    }
+
+    /// Rotation angle (degrees CW in SwiftUI y-down portrait screen coords) keeping HUD overlays aligned with gravity.
+    /// Coordinate proof (M6):
+    /// - `.landscapeLeft` (phone turned 90° CCW; gravity -X, power button/+X is SKY, volume buttons/-X is GROUND):
+    ///   SwiftUI +90° CW maps view-top `(0, -1)` (pitch-UP sky) -> `(+1, 0)` (screen-RIGHT = power button = real SKY).
+    /// - `.landscapeRight` (phone turned 90° CW; gravity +X, volume buttons/-X is SKY):
+    ///   SwiftUI -90° CCW maps view-top `(0, -1)` (pitch-UP sky) -> `(-1, 0)` (screen-LEFT = volume buttons = real SKY).
+    var hudRotationDegrees: Double {
+        switch self {
+        case .portrait: return 0
+        case .landscapeLeft: return 90
+        case .landscapeRight: return -90
+        case .portraitUpsideDown: return 180
+        }
+    }
 }
 
 enum CaptureMode: String, CaseIterable, Codable, Identifiable {
@@ -213,6 +282,28 @@ enum LongExposureMode: Int, CaseIterable, Codable, Identifiable {
         case .starTrails: return "Star Trails"
         case .movingCrowd: return "Moving Crowd"
         case .starrySky: return "Starry Sky"
+        }
+    }
+
+    var shortDetail: String {
+        switch self {
+        case .neonTrails: return "Traffic"
+        case .silkyWater: return "Flow"
+        case .lightPainting: return "Bulb"
+        case .starTrails: return "30s+"
+        case .movingCrowd: return "Motion"
+        case .starrySky: return "Astro"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .neonTrails: return "car.2.fill"
+        case .silkyWater: return "drop.fill"
+        case .lightPainting: return "scribble.variable"
+        case .starTrails: return "sparkle"
+        case .movingCrowd: return "figure.walk.motion"
+        case .starrySky: return "moon.stars.fill"
         }
     }
 
@@ -597,7 +688,15 @@ final class AppSettings: ObservableObject {
     ]
 
     @Published var hasCompletedIntro: Bool { didSet { UserDefaults.standard.set(hasCompletedIntro, forKey: "intro_done") } }
-    @Published var body: CaptureBody { didSet { UserDefaults.standard.set(body.rawValue, forKey: "cam_body") } }
+    @Published var body: CaptureBody {
+        didSet {
+            UserDefaults.standard.set(body.rawValue, forKey: "cam_body")
+            if !body.isXPan && lastPhotoBody != body {
+                lastPhotoBody = body
+            }
+        }
+    }
+    @Published var lastPhotoBody: CaptureBody { didSet { UserDefaults.standard.set(lastPhotoBody.rawValue, forKey: "last_photo_body") } }
     @Published var filterKey: String { didSet { UserDefaults.standard.set(filterKey, forKey: "filter_key") } }
     @Published var filterStrength: Double { didSet { UserDefaults.standard.set(filterStrength, forKey: "filter_str") } }
     @Published var leicaStyle: LeicaGlobalStyle { didSet { UserDefaults.standard.set(leicaStyle.rawValue, forKey: "leica_style") } }
@@ -631,7 +730,10 @@ final class AppSettings: ObservableObject {
     private init() {
         let d = UserDefaults.standard
         self.hasCompletedIntro = d.bool(forKey: "intro_done")
-        self.body = CaptureBody(rawValue: d.string(forKey: "cam_body") ?? "x2d") ?? .photo43
+        let initialBody = CaptureBody(rawValue: d.string(forKey: "cam_body") ?? "x2d") ?? .photo43
+        self.body = initialBody
+        let savedLastPhoto = CaptureBody(rawValue: d.string(forKey: "last_photo_body") ?? "x2d") ?? .photo43
+        self.lastPhotoBody = savedLastPhoto.isXPan ? (initialBody.isXPan ? .photo43 : initialBody) : savedLastPhoto
         self.filterKey = d.string(forKey: "filter_key") ?? "original"
         self.filterStrength = d.object(forKey: "filter_str") as? Double ?? 1.0
         self.leicaStyle = LeicaGlobalStyle(rawValue: d.integer(forKey: "leica_style")) ?? .off

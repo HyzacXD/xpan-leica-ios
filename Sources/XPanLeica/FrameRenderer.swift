@@ -110,10 +110,12 @@ final class FrameRenderer {
 
         let pw = photo.size.width
         let ph = photo.size.height
-        // Exact leica.apk reference unit: 1080dp short-edge basis (clamped cleanly for ultra-wide XPAN strips)
-        let refShort = max(min(pw, ph), max(pw, ph) * 0.42)
+        // Exact leica.apk reference unit: 1080dp short-edge basis (clamped cleanly for both horizontal 65:24 and vertical 24:65 XPAN strips!)
+        let refShort = min(pw, max(min(pw, ph), max(pw, ph) * 0.42))
         let u = refShort / 1080.0
-        let baseDim = max(pw, ph)
+        // L3: Gate `baseDim` width clamp strictly to narrow vertical XPan strips (< 0.60 aspect) so standard 3:4 portrait
+        // and 4:3 landscape twins receive identical frame proportions!
+        let baseDim = (pw < ph * 0.60) ? min(max(pw, ph), pw * 1.45) : max(pw, ph)
 
         let dev = customDeviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? exif.deviceLabel

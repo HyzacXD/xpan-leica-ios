@@ -1188,11 +1188,12 @@ struct HqCaptureOverlay: View {
             Color.black.opacity(0.45)
 
             if isXPan {
-                // 5 vertical columns revealing center-out [2, 1, 3, 0, 4]
-                let order = [2, 1, 3, 0, 4]
-                HStack(spacing: 1) {
-                    ForEach(0..<5, id: \.self) { col in
-                        let rank = order.firstIndex(of: col) ?? col
+                // 5 stacked segments along the 90°-rotated 24:65 long axis (center-out [2, 1, 3, 0, 4])
+                let segCount = max(1, total)
+                let order: [Int] = segCount == 5 ? [2, 1, 3, 0, 4] : Array(0..<segCount)
+                VStack(spacing: 1) {
+                    ForEach(0..<segCount, id: \.self) { row in
+                        let rank = order.firstIndex(of: row) ?? row
                         let done = rank < captured
                         ZStack {
                             Color.black.opacity(done ? 0.05 : 0.45)
@@ -1203,8 +1204,8 @@ struct HqCaptureOverlay: View {
                         .overlay(Rectangle().stroke(Color.white.opacity(0.15), lineWidth: 0.5))
                     }
                 }
-            } else {
-                // 2x2 grid for vertical 4:3
+            } else if total == 4 {
+                // 2x2 grid for 4-frame capture
                 VStack(spacing: 1) {
                     ForEach(0..<2, id: \.self) { r in
                         HStack(spacing: 1) {
@@ -1222,12 +1223,29 @@ struct HqCaptureOverlay: View {
                         }
                     }
                 }
+            } else {
+                // Adaptive horizontal strip for 3-frame (HQ RAW) or 5-frame (12MP UP) bursts
+                let segCount = max(1, total)
+                HStack(spacing: 1) {
+                    ForEach(0..<segCount, id: \.self) { idx in
+                        let done = idx < captured
+                        ZStack {
+                            Color.black.opacity(done ? 0.05 : 0.45)
+                            Text("\(idx + 1)")
+                                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                .foregroundColor(done ? XPanTheme.orange : .white.opacity(0.35))
+                        }
+                        .overlay(Rectangle().stroke(Color.white.opacity(0.15), lineWidth: 0.5))
+                    }
+                }
             }
 
             VStack {
                 Text("\(stageLabel) · \(Int(progress * 100))%")
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                     .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
                     .background(Color.black.opacity(0.72))
@@ -1264,7 +1282,7 @@ struct LunaNightOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            let dialSize = min(geo.size.width, geo.size.height) * 0.48
+            let dialSize = min(geo.size.width * 0.80, max(134, min(geo.size.width, geo.size.height) * 0.48))
             let prog = max(0, min(1, 1.0 - remainingSec / max(1, totalSec)))
 
             ZStack {

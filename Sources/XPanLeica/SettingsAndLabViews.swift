@@ -443,6 +443,7 @@ struct PhotoLabView: View {
                 params.filterKey = settings.filterKey
                 params.filterStrength = settings.filterStrength
                 params.leicaStyle = settings.leicaStyle
+                params.authenticLighting = settings.authenticLighting
                 params.body = settings.body
                 params.frameStyle = settings.frameStyle
                 params.customDeviceName = settings.customDeviceName

@@ -211,6 +211,10 @@ struct GCamCameraView: View {
         .onChange(of: settings.customDeviceName) { _, _ in syncRenderParams() }
         .onChange(of: settings.customSubtitle) { _, _ in syncRenderParams() }
         .onChange(of: settings.masterLensLabel) { _, _ in syncRenderParams() }
+        .onChange(of: activeMode) { _, newMode in
+            camera.handleModeChanged(to: newMode, manualParams: manualParams)
+            syncRenderParams()
+        }
         .onChange(of: palette) { _, _ in syncRenderParams() }
         .onChange(of: adjust) { _, _ in syncRenderParams() }
         .onChange(of: manualParams) { _, newVal in
@@ -319,36 +323,38 @@ struct GCamCameraView: View {
                 ) {
                     camera.cycleFlash()
                 }
-                Menu {
-                    ForEach(CaptureBody.allCases) { b in
-                        Button {
-                            AudioHapticsEngine.shared.playFilterTick()
-                            settings.body = b
-                        } label: {
-                            if settings.body == b {
-                                Label("\(b.pillLabel) (\(b.badgeLabel))", systemImage: "checkmark")
-                            } else {
-                                Text("\(b.pillLabel) (\(b.badgeLabel))")
+                if !settings.body.isXPan {
+                    Menu {
+                        ForEach(CaptureBody.photoAspectRatios) { b in
+                            Button {
+                                AudioHapticsEngine.shared.playFilterTick()
+                                settings.body = b
+                            } label: {
+                                if settings.body == b {
+                                    Label(b.menuTitle, systemImage: "checkmark")
+                                } else {
+                                    Text(b.menuTitle)
+                                }
                             }
                         }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(settings.body.pillLabel)
+                                .font(.system(size: 12, weight: .black))
+                                .italic()
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    LinearGradient(colors: [XPanTheme.orange, Color(red: 0.89, green: 0.36, blue: 0.05)], startPoint: .top, endPoint: .bottom)
+                                )
+                        )
                     }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(settings.body.pillLabel)
-                            .font(.system(size: 12, weight: .black))
-                            .italic()
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(
-                        Capsule()
-                            .fill(
-                                LinearGradient(colors: [XPanTheme.orange, Color(red: 0.89, green: 0.36, blue: 0.05)], startPoint: .top, endPoint: .bottom)
-                            )
-                    )
                 }
             }
             .padding(.leading, 10)
@@ -562,37 +568,23 @@ struct GCamCameraView: View {
                     }
                 }
 
-                // Smart Long Exposure sub-mode & duration pills (AUTO/TRAILS/SILKY + BULB/2s/4s/8s/15s/30s)
+                // Long Exposure duration pill (BULB/2s/4s/8s/15s/30s); all 6 sub-modes sit in the switcher bar below
                 if activeMode == .longExp && !camera.isCapturing {
-                    Button {
-                        AudioHapticsEngine.shared.playFilterTick()
-                        settings.cycleLongExpMode()
-                        showToast("Long Exposure: \(settings.longExpMode.fullTitle)")
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "rays")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(settings.longExpMode.label)
-                                .font(.system(size: 10, weight: .black))
-                        }
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(XPanTheme.orange)
-                        .clipShape(Capsule())
-                    }
-
                     Button {
                         AudioHapticsEngine.shared.playFilterTick()
                         settings.cycleLongExpDuration()
                     } label: {
-                        Text(settings.longExpSeconds == 0 ? "BULB" : "\(settings.longExpSeconds)s")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(XPanTheme.amber)
-                            .clipShape(Capsule())
+                        HStack(spacing: 4) {
+                            Image(systemName: "timer")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text(settings.longExpSeconds == 0 ? "BULB" : "\(settings.longExpSeconds)s")
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        }
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(XPanTheme.amber)
+                        .clipShape(Capsule())
                     }
                 }
 
@@ -655,7 +647,54 @@ struct GCamCameraView: View {
                 .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
                 .clipShape(Capsule())
             }
+
+            // Dedicated Sub-Mode Switcher for all 6 Ambilight Long Exposure modes (matching HQ switcher!)
+            if activeMode == .longExp && !camera.isCapturing {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(LongExposureMode.allCases) { leMode in
+                            longExpSubModePill(leMode)
+                        }
+                    }
+                    .padding(3)
+                }
+                .background(Color.black.opacity(0.70))
+                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .clipShape(Capsule())
+                .padding(.horizontal, 12)
+            }
         }
+    }
+
+    private func longExpSubModePill(_ mode: LongExposureMode) -> some View {
+        let sel = (settings.longExpMode == mode)
+        return Button {
+            AudioHapticsEngine.shared.playFilterTick()
+            let prevDefault = settings.longExpMode.defaultDurationSec
+            settings.longExpMode = mode
+            // L2: Preserve BULB (0) and any user-chosen custom duration when switching Long Exposure sub-modes;
+            // only auto-update duration when switching away from a timed mode's default!
+            if settings.longExpSeconds != 0 && settings.longExpSeconds == prevDefault {
+                settings.longExpSeconds = mode.defaultDurationSec
+            }
+            showToast("Long Exposure: \(mode.fullTitle)")
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: mode.iconName)
+                    .font(.system(size: 9.5, weight: .bold))
+                Text(mode.label)
+                    .font(.system(size: 10.5, weight: .black))
+                Text(mode.shortDetail)
+                    .font(.system(size: 9, weight: .semibold))
+                    .opacity(sel ? 0.85 : 0.55)
+            }
+            .foregroundColor(sel ? .black : .white.opacity(0.85))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(sel ? XPanTheme.orange : Color.clear)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func hqSubModePill(_ title: String, detail: String, mode: CaptureMode) -> some View {
@@ -716,9 +755,15 @@ struct GCamCameraView: View {
                         .animation(.easeOut(duration: 0.16), value: camera.lensZoomBlurActive)
                 }
 
-                // Double Exposure 50% Ghost Overlay
+                // Double Exposure 50% Ghost Overlay (oriented to portrait screen so landscape Shot 1 aligns 1:1!)
                 if activeMode == .doubleExp, let first = camera.doubleExpFirstShot {
-                    Image(uiImage: first)
+                    let displayGhost: UIImage = {
+                        if camera.doubleExpFirstOrientation != .portrait, let cg = first.cgImage {
+                            return UIImage(cgImage: cg, scale: 1.0, orientation: camera.doubleExpFirstOrientation.uprightToPortraitScreenUIImageOrientation)
+                        }
+                        return first
+                    }()
+                    Image(uiImage: displayGhost)
                         .resizable()
                         .scaledToFill()
                         .opacity(0.48)
@@ -740,6 +785,8 @@ struct GCamCameraView: View {
                             Text("\(settings.longExpMode.label) · \(timeStr) · \(camera.longExpFramesCount)f")
                                 .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                                 .foregroundColor(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
@@ -880,9 +927,12 @@ struct GCamCameraView: View {
     private func computeViewfinderSize(body: CaptureBody, availW: CGFloat, availH: CGFloat) -> CGSize {
         switch body {
         case .xpan:
-            let w = availW - 8
-            let h = min(w / (65.0 / 24.0), availH - 12)
-            return CGSize(width: w, height: h)
+            // Rotate 90° for framing: vertical 24:65 strip uses the FULL long side of the sensor!
+            // Hold phone horizontally to compose wide 65:24 panoramic across the full height of the viewfinder stage.
+            let h = availH - 8
+            let w = min(h * (24.0 / 65.0), availW - 8)
+            let adjH = min(h, w * (65.0 / 24.0))
+            return CGSize(width: w, height: adjH)
         case .photo43:
             let w = availW
             let h = min(w * (4.0 / 3.0), availH)
@@ -1060,11 +1110,12 @@ struct GCamCameraView: View {
             // C. Bottom 6-Tab GCam Mode Strip
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    modeTabButton("XPAN 65:24", active: settings.body == .xpan && isStandardMode) {
+                    modeTabButton("XPAN", active: settings.body == .xpan && isStandardMode) {
                         selectGCamTab(body: .xpan, mode: .normal)
                     }
-                    modeTabButton("PHOTO 4:3", active: settings.body == .photo43 && isStandardMode) {
-                        selectGCamTab(body: .photo43, mode: .normal)
+                    modeTabButton("PHOTO", active: !settings.body.isXPan && isStandardMode) {
+                        let targetPhotoBody = settings.body.isXPan ? settings.lastPhotoBody : settings.body
+                        selectGCamTab(body: targetPhotoBody, mode: .normal)
                     }
                     modeTabButton(hqTabTitle, active: activeMode == .hq || activeMode == .hqRaw || activeMode == .up) {
                         if activeMode == .hq || activeMode == .hqRaw || activeMode == .up {
@@ -1657,20 +1708,8 @@ struct GCamCameraView: View {
                 menuDisc("Double Exp", subtitle: "2-Shot", icon: "square.on.square", active: activeMode == .doubleExp) {
                     toggleMode(.doubleExp)
                 }
-                menuDisc("High Quality", subtitle: "LUNA HQ", icon: "sparkles", active: activeMode == .hq) {
-                    toggleMode(.hq)
-                }
-                menuDisc("HQ RAW", subtitle: "DNG Merge", icon: "camera.aperture", active: activeMode == .hqRaw) {
-                    toggleMode(.hqRaw)
-                }
-                menuDisc("Ultra Pixel", subtitle: "Super-Res", icon: "plus.magnifyingglass", active: activeMode == .up) {
-                    toggleMode(.up)
-                }
                 menuDisc("LUNA Night", subtitle: "\(settings.nightSeconds)s", icon: "moon.stars.fill", active: activeMode == .night) {
                     toggleMode(.night)
-                }
-                menuDisc("Long Exp", subtitle: settings.longExpMode.label, icon: "rays", active: activeMode == .longExp) {
-                    toggleMode(.longExp)
                 }
                 menuDisc("Self-Timer", subtitle: selfTimerEnabled ? "\(Int(selfTimerWindSec))s" : "Lever", icon: "timer", active: selfTimerEnabled) {
                     selfTimerEnabled.toggle()
@@ -2211,6 +2250,8 @@ struct SpiritLevelOverlay: View {
                 .rotationEffect(.degrees(-clampedRoll))
                 .offset(y: CGFloat(max(-14, min(14, levelState.pitchDeg * 0.6))))
         }
+        .rotationEffect(.degrees(levelState.orientation.hudRotationDegrees))
+        .animation(.easeOut(duration: 0.18), value: levelState.orientation)
         .allowsHitTesting(false)
     }
 }

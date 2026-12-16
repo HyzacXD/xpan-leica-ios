@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import UIKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -176,6 +177,8 @@ final class ImagePipeline {
 
     let ciContext: CIContext
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private let linearColorSpace = CGColorSpace(name: CGColorSpace.linearSRGB) ?? CGColorSpaceCreateDeviceRGB()
+    private let srgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     /// Optional CoreML neural style plug-in (target for Option B: Vivo Authentic Lighting model).
     var customNeuralStyleEngine: NeuralStyleEngineProtocol?
@@ -213,6 +216,7 @@ final class ImagePipeline {
         rawFilter.scaleFactor = 1.0
         rawFilter.isGamutMappingEnabled = true
         if rawFilter.isLensCorrectionSupported {
+            // Note: lens correction resamples the demosaiced image prior to multi-frame stacking so handheld warps align cleanly.
             rawFilter.isLensCorrectionEnabled = true
         }
 
@@ -303,8 +307,9 @@ final class ImagePipeline {
             return normalizeOrigin(out)
 
         case .nightRaw:
-            // SoftwareRaw Night Burst: strictly linear unboosted sensor development (all boosts, local tone-mapping,
-            // sharpening, contrast, gamut mapping, and all NR zeroed) so multi-frame float stacking averages real photons!
+            // SoftwareRaw Night Burst: unboosted linear sensor development (boosts, local tone-mapping, sharpening,
+            // contrast, gamut mapping, and luminance NR zeroed; a tiny 0.15 chroma NR floor suppresses raw Bayer color
+            // confetti on short stacks while preserving 100% linear luminance photons).
             rawFilter.isGamutMappingEnabled = false
             rawFilter.boostAmount = 0.0
             rawFilter.boostShadowAmount = 0.0
@@ -317,7 +322,8 @@ final class ImagePipeline {
                 rawFilter.luminanceNoiseReductionAmount = 0.0
             }
             if rawFilter.isColorNoiseReductionSupported {
-                rawFilter.colorNoiseReductionAmount = 0.0
+                // Tiny floor (0.15) suppresses raw Bayer chroma confetti on short stacks while preserving 100% linear luminance photons
+                rawFilter.colorNoiseReductionAmount = 0.15
             }
             if rawFilter.isSharpnessSupported {
                 rawFilter.sharpnessAmount = 0.0
@@ -944,10 +950,14 @@ final class ImagePipeline {
     func cropToBody(_ ci: CIImage, body: CaptureBody) -> CIImage {
         let r = ci.extent
         let ratio = body.aspectRatio
-        // In portrait photos: XPAN 65:24 is always horizontal panoramic; 1:1 is square; others orient naturally
+        // Always orient the crop along the LONG edge of the captured frame (including XPan 65:24):
+        // - Landscape capture (width > height): XPan 65:24 uses the full sensor width (e.g. 4032x1488)
+        // - Portrait capture (height > width): XPan 24:65 uses the full sensor height (e.g. 1488x4032),
+        //   matching the 90°-rotated long-edge viewfinder 1:1.
+        // - 1:1 is always square.
         let target: CGFloat
-        if body == .xpan || body == .ratio11 {
-            target = ratio
+        if body == .ratio11 {
+            target = 1.0
         } else {
             target = r.height > r.width ? (1.0 / ratio) : ratio
         }
@@ -957,21 +967,39 @@ final class ImagePipeline {
             ch = r.height
             cw = ch * target
         }
-        let cropRect = CGRect(
-            x: r.origin.x + (r.width - cw) / 2.0,
-            y: r.origin.y + (r.height - ch) / 2.0,
-            width: cw.rounded(),
-            height: ch.rounded()
-        )
+        // L5: Clamp rounded crop dimensions and origin strictly within source bounds so rounding never exceeds `r` by 0.5px.
+        let rx = r.origin.x.rounded(.down)
+        let ry = r.origin.y.rounded(.down)
+        let maxW = max(1.0, r.width.rounded(.down))
+        let maxH = max(1.0, r.height.rounded(.down))
+        let cropW = min(maxW, max(1.0, cw.rounded()))
+        let cropH = min(maxH, max(1.0, ch.rounded()))
+        let cropX = min(rx + maxW - cropW, max(rx, (r.origin.x + (r.width - cropW) / 2.0).rounded()))
+        let cropY = min(ry + maxH - cropH, max(ry, (r.origin.y + (r.height - cropH) / 2.0).rounded()))
+        let cropRect = CGRect(x: cropX, y: cropY, width: cropW, height: cropH)
         return ci.cropped(to: cropRect).transformed(by: CGAffineTransform(translationX: -cropRect.origin.x, y: -cropRect.origin.y))
     }
 
     // MARK: - Double Exposure Linear Blend (DoubleExp.kt, GAIN = 1.3)
 
     func blendDoubleExposure(first: UIImage, second: UIImage) -> UIImage? {
-        guard let cg1 = first.cgImage, let cg2 = second.cgImage else { return nil }
-        let w = min(cg1.width, cg2.width)
-        let h = min(cg1.height, cg2.height)
+        // M10: Normalize both inputs to upright `.up` orientation and aspect-fill into a common canvas
+        // so differing orientations or slightly different sensor aspects never stretch or misalign.
+        func uprightCG(_ img: UIImage) -> CGImage? {
+            if img.imageOrientation == .up, let cg = img.cgImage { return cg }
+            let sz = CGSize(width: max(1, img.size.width.rounded()), height: max(1, img.size.height.rounded()))
+            let fmt = UIGraphicsImageRendererFormat()
+            fmt.scale = 1
+            return UIGraphicsImageRenderer(size: sz, format: fmt).image { _ in
+                img.draw(in: CGRect(origin: .zero, size: sz))
+            }.cgImage
+        }
+        guard let cg1 = uprightCG(first), let cg2 = uprightCG(second) else { return nil }
+        let w1 = CGFloat(cg1.width), h1 = CGFloat(cg1.height)
+        let w2 = CGFloat(cg2.width), h2 = CGFloat(cg2.height)
+        let scaleDown = min(1.0, min(max(w2, h2) / max(1, max(w1, h1)), min(w2, h2) / max(1, min(w1, h1))))
+        let w = max(1, Int((w1 * scaleDown).rounded()))
+        let h = max(1, Int((h1 * scaleDown).rounded()))
         let n = w * h
         var b1 = [UInt8](repeating: 0, count: n * 4)
         var b2 = [UInt8](repeating: 0, count: n * 4)
@@ -979,8 +1007,17 @@ final class ImagePipeline {
         let bi = CGImageAlphaInfo.premultipliedLast.rawValue
         guard let c1 = CGContext(data: &b1, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: bi),
               let c2 = CGContext(data: &b2, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: bi) else { return nil }
-        c1.draw(cg1, in: CGRect(x: 0, y: 0, width: w, height: h))
-        c2.draw(cg2, in: CGRect(x: 0, y: 0, width: w, height: h))
+        c1.interpolationQuality = .high
+        c2.interpolationQuality = .high
+        func aspectFillRect(srcW: CGFloat, srcH: CGFloat, dstW: CGFloat, dstH: CGFloat) -> CGRect {
+            let sc = max(dstW / max(1, srcW), dstH / max(1, srcH))
+            let dw = srcW * sc
+            let dh = srcH * sc
+            return CGRect(x: (dstW - dw) * 0.5, y: (dstH - dh) * 0.5, width: dw, height: dh)
+        }
+        let dw = CGFloat(w), dh = CGFloat(h)
+        c1.draw(cg1, in: aspectFillRect(srcW: w1, srcH: h1, dstW: dw, dstH: dh))
+        c2.draw(cg2, in: aspectFillRect(srcW: w2, srcH: h2, dstW: dw, dstH: dh))
 
         let toLin: [Float] = (0..<256).map { pow(Float($0) / 255.0, 2.2) }
         var out = [UInt8](repeating: 255, count: n * 4)
@@ -999,11 +1036,111 @@ final class ImagePipeline {
 
     // MARK: - Photometrically-Verified Homographic & Sub-Pixel Registration (Shared by HQ, HQ RAW, Ultra Pixel, Night, LongExp)
 
+    /// Probes mean perceptual luma on a compact 32x32 float32 sample without 8-bit clipping of HDR linear RAW >1.0.
+    func probeMeanPerceptualLuma(_ ci: CIImage, isLinearInput: Bool) -> Float {
+        let out = normalizeOrigin(ci)
+        let ext = out.extent
+        guard ext.width > 16, ext.height > 16 else { return 0.30 }
+        let small = out.transformed(by: CGAffineTransform(scaleX: 32.0 / ext.width, y: 32.0 / ext.height))
+        var buf = [Float](repeating: 0, count: 32 * 32 * 4)
+        let renderCS = isLinearInput ? linearColorSpace : srgbColorSpace
+        ciContext.render(
+            small,
+            toBitmap: &buf,
+            rowBytes: 32 * 4 * MemoryLayout<Float>.stride,
+            bounds: CGRect(x: 0, y: 0, width: 32, height: 32),
+            format: .RGBAf,
+            colorSpace: renderCS
+        )
+        var sumY: Double = 0
+        var cnt = 0
+        for i in 0..<(32 * 32) {
+            let p = i * 4
+            if buf[p + 3] < 0.96 { continue }
+            if isLinearInput {
+                let linY = max(0.0, 0.2126 * Double(buf[p]) + 0.7152 * Double(buf[p + 1]) + 0.0722 * Double(buf[p + 2]))
+                // Cap extreme specular lamps at 2.0 so a single streetlight doesn't mask a dark night scene
+                sumY += sqrt(min(2.0, linY))
+            } else {
+                let y = max(0.0, 0.299 * Double(buf[p]) + 0.587 * Double(buf[p + 1]) + 0.114 * Double(buf[p + 2]))
+                sumY += min(1.5, y)
+            }
+            cnt += 1
+        }
+        return Float(sumY / Double(max(1, cnt)))
+    }
+
+    /// Computes a SINGLE shared EV lift from the reference frame (H2) so reference and candidate frames receive
+    /// IDENTICAL photometric gain before Vision homography & MAD comparison.
+    func computeAlignmentProxyEV(for ci: CIImage, isLinearInput: Bool) -> Float {
+        let meanY = probeMeanPerceptualLuma(ci, isLinearInput: isLinearInput)
+        guard meanY < 0.24 else { return 0.0 }
+        let perceptualRatio = max(1.0, 0.30 / max(Double(meanY), 0.02))
+        let linearGain = pow(perceptualRatio, 2.2)
+        return Float(min(3.5, max(0.0, log2(linearGain))))
+    }
+
+    /// Computes the EV adjustment needed to match `candidate`'s perceptual brightness to `reference` (used for -2 EV
+    /// highlight-anchor registration in `LunaNightAccumulator.mergeHighlightAnchor`, H6).
+    func computeExposureMatchEV(reference: CIImage, refIsLinear: Bool, candidate: CIImage, candIsLinear: Bool) -> Float {
+        let refY = probeMeanPerceptualLuma(reference, isLinearInput: refIsLinear)
+        let candY = probeMeanPerceptualLuma(candidate, isLinearInput: candIsLinear)
+        let ratio = max(0.25, min(6.0, Double(refY) / max(Double(candY), 0.015)))
+        let linearGain = pow(ratio, 2.2)
+        return Float(max(-2.5, min(4.0, log2(linearGain))))
+    }
+
+    /// Applies a fixed `evLift` to build a registration proxy. When `isLinearInput == true` (or heavy EV lift is applied),
+    /// applies a smooth highlight rolloff so bright linear HDR >1.0 edges remain visible in Vision's 8-bit space instead
+    /// of hard-clipping white (H2). Optional `applyHighlightRolloff` lets callers match a reference proxy's rolloff (H6).
+    func applyAlignmentProxy(_ ci: CIImage, evLift: Float, isLinearInput: Bool, applyHighlightRolloff: Bool? = nil) -> CIImage {
+        var out = normalizeOrigin(ci)
+        let ext = out.extent
+        guard ext.width > 16, ext.height > 16 else { return out }
+        if abs(evLift) > 0.05 {
+            let expFilter = CIFilter.exposureAdjust()
+            expFilter.inputImage = out
+            expFilter.ev = evLift
+            if let lifted = expFilter.outputImage {
+                out = lifted.cropped(to: ext)
+            }
+        }
+        let shouldRoll = applyHighlightRolloff ?? (isLinearInput || evLift > 0.5)
+        if shouldRoll, let hs = CIFilter(name: "CIHighlightShadowAdjust") {
+            hs.setValue(out, forKey: kCIInputImageKey)
+            hs.setValue(0.0, forKey: "inputShadowAmount")
+            hs.setValue(0.55, forKey: "inputHighlightAmount")
+            if let rolled = hs.outputImage {
+                out = rolled.cropped(to: ext)
+            }
+        }
+        return out
+    }
+
+    /// Single-frame convenience wrapper (used by `sharpnessScore` on individual frames).
+    func makePerceptualAlignmentProxy(_ ci: CIImage, isLinearInput: Bool) -> CIImage {
+        let ev = computeAlignmentProxyEV(for: ci, isLinearInput: isLinearInput)
+        return applyAlignmentProxy(ci, evLift: ev, isLinearInput: isLinearInput)
+    }
+
     /// Evaluates interior photometric error (Mean Absolute Luminance Difference) between `reference` and `candidate`
     /// on a compact 256px grid, ignoring borders & transparent out-of-frame pixels. Lower is strictly better!
     func alignmentResidualMAD(reference: CIImage, candidate: CIImage, evalLongEdge: CGFloat = 256.0) -> Float {
+        alignmentRobustScore(reference: reference, candidate: candidate, evalLongEdge: evalLongEdge, inlierThreshold: 20.0).robustMAD
+    }
+
+    /// Photometric alignment metrics (H3):
+    /// - `unclampedMAD`: edge-weighted unclamped error used to compare identity vs candidate warps without dilution.
+    /// - `robustMAD`: outlier-clamped error so localized movers don't falsely reject a globally well-aligned burst frame.
+    /// - `inlierFrac` / `edgeInlierFrac` / `edgeFrac`: global and edge-only inlier fractions to reject low-texture pans & doubled edges.
+    func alignmentRobustScore(
+        reference: CIImage,
+        candidate: CIImage,
+        evalLongEdge: CGFloat = 256.0,
+        inlierThreshold: Float = 18.0
+    ) -> (unclampedMAD: Float, robustMAD: Float, inlierFrac: Float, edgeInlierFrac: Float, edgeFrac: Float) {
         let refExt = reference.extent
-        guard refExt.width > 32, refExt.height > 32 else { return .greatestFiniteMagnitude }
+        guard refExt.width > 32, refExt.height > 32 else { return (.greatestFiniteMagnitude, .greatestFiniteMagnitude, 0, 0, 0) }
         let sc = min(1.0, evalLongEdge / max(refExt.width, refExt.height))
         let w = max(32, Int((refExt.width * sc).rounded()))
         let h = max(32, Int((refExt.height * sc).rounded()))
@@ -1019,12 +1156,20 @@ final class ImagePipeline {
         ciContext.render(refS, toBitmap: &refBuf, rowBytes: w * 4, bounds: rect, format: .RGBA8, colorSpace: colorSpace)
         ciContext.render(candS, toBitmap: &candBuf, rowBytes: w * 4, bounds: rect, format: .RGBA8, colorSpace: colorSpace)
 
-        // Score the central 80% (avoids warped border dropouts) with edge emphasis
+        // Score the central 80% (avoids warped border dropouts) with edge emphasis + unclamped/clamped separation
         let x0 = w / 10, x1 = w - w / 10
         let y0 = h / 10, y1 = h - h / 10
-        var sumErr: Double = 0
+        var unclampedSumErr: Double = 0
+        var clampedSumErr: Double = 0
         var sumW: Double = 0
         var validCnt = 0
+        var inlierCnt = 0
+        var edgeCnt = 0
+        var edgeInlierCnt = 0
+        let inlierThrD = Double(inlierThreshold)
+        let edgeInlierThrD = inlierThrD * 1.15
+        let clampCap = max(34.0, inlierThrD * 2.0)
+
         for y in y0..<y1 {
             let row = y * w
             for x in x0..<x1 {
@@ -1033,20 +1178,36 @@ final class ImagePipeline {
                 let dr = abs(Int(refBuf[p]) - Int(candBuf[p]))
                 let dg = abs(Int(refBuf[p + 1]) - Int(candBuf[p + 1]))
                 let db = abs(Int(refBuf[p + 2]) - Int(candBuf[p + 2]))
-                // Emphasize high-gradient edge pixels so edge double-vision is heavily penalized!
                 let pr = (row + min(w - 1, x + 1)) * 4
                 let pb = (min(h - 1, y + 1) * w + x) * 4
                 let grad = abs(Int(refBuf[p + 1]) - Int(refBuf[pr + 1])) + abs(Int(refBuf[p + 1]) - Int(refBuf[pb + 1]))
-                let edgeW = 1.0 + Double(min(60, grad)) * 0.06
-                let err = (Double(dr) + Double(dg) * 2.0 + Double(db)) * 0.25
-                sumErr += err * edgeW
+                let edgeW = 1.0 + Double(min(60, grad)) * 0.05
+                let rawErr = (Double(dr) + Double(dg) * 2.0 + Double(db)) * 0.25
+                if rawErr <= inlierThrD { inlierCnt += 1 }
+                if grad >= 16 {
+                    edgeCnt += 1
+                    if rawErr <= edgeInlierThrD { edgeInlierCnt += 1 }
+                }
+                unclampedSumErr += rawErr * edgeW
+                clampedSumErr += min(rawErr, clampCap) * edgeW
                 sumW += edgeW
                 validCnt += 1
             }
         }
         let expected = max(1, (x1 - x0) * (y1 - y0))
-        guard validCnt > expected / 2, sumW > 1.0 else { return .greatestFiniteMagnitude }
-        return Float(sumErr / sumW)
+        guard validCnt > expected / 2, sumW > 1.0 else {
+            return (.greatestFiniteMagnitude, .greatestFiniteMagnitude, 0, 0, 0)
+        }
+        let inlierFrac = Float(inlierCnt) / Float(validCnt)
+        let edgeFrac = Float(edgeCnt) / Float(validCnt)
+        let edgeInlierFrac = edgeCnt > 0 ? (Float(edgeInlierCnt) / Float(edgeCnt)) : inlierFrac
+        return (
+            Float(unclampedSumErr / sumW),
+            Float(clampedSumErr / sumW),
+            inlierFrac,
+            edgeInlierFrac,
+            edgeFrac
+        )
     }
 
     /// Computes a photometrically-verified sub-pixel translational transform mapping `moving` onto `reference`.
@@ -1190,11 +1351,11 @@ final class ImagePipeline {
     }
 
     /// Coarse-to-fine true sub-pixel 2D shift polish evaluated on a 1:1 full-res center crop (1.0 -> 0.5 -> 0.25 px).
-    private func refineSubPixelShift(reference: CIImage, warped: CIImage, targetRect: CGRect) -> CIImage {
+    private func refineSubPixelShift(reference: CIImage, warped: CIImage, targetRect: CGRect) -> (dx: CGFloat, dy: CGFloat) {
         var bestDx: CGFloat = 0
         var bestDy: CGFloat = 0
         var bestErr = alignmentCenterCropMAD(reference: reference, candidate: warped)
-        guard bestErr.isFinite else { return warped }
+        guard bestErr.isFinite else { return (0, 0) }
 
         // True native-pixel steps independent of evalScale (never inflated to multi-pixel jumps on 48MP!)
         let steps: [CGFloat] = [1.0, 0.5, 0.25]
@@ -1219,38 +1380,55 @@ final class ImagePipeline {
                 }
             }
         }
-        if abs(bestDx) > 0.05 || abs(bestDy) > 0.05 {
-            return warped.transformed(by: CGAffineTransform(translationX: bestDx, y: bestDy)).cropped(to: targetRect)
-        }
-        return warped
+        return (bestDx, bestDy)
     }
 
     /// Full 3x3 projective homography alignment (`VNHomographicImageRegistrationRequest` -> `CIPerspectiveTransform`)
     /// with empirical forward/inverse/translation photometric selection AND sub-pixel polish!
-    /// Handles handheld X/Y shift, wrist roll, pitch, and yaw with zero double-edge ghosting.
+    /// Optional `movingToWarp` allows computing the warp on perceptual brightness-lifted proxies while transforming
+    /// the original linear-float RAW frame verbatim.
     func alignImageHomography(
         reference: CIImage,
         moving: CIImage,
-        maxCornerShiftFraction: CGFloat = 0.075,
+        movingToWarp: CIImage? = nil,
+        maxCornerShiftFraction: CGFloat = 0.085,
         refineSubPixel: Bool = true,
-        maxAcceptedMAD: Float = 15.0,
-        regLongEdge: CGFloat = 1024.0
+        maxAcceptedMAD: Float = 16.0,
+        regLongEdge: CGFloat = 1024.0,
+        iso: Float = 100,
+        minInlierFrac: Float = 0.72
     ) -> CIImage? {
         let refNorm = normalizeOrigin(reference)
         let movNorm = normalizeOrigin(moving)
+        let warpSrc = movingToWarp.map { normalizeOrigin($0) } ?? movNorm
         let targetRect = refNorm.extent
         let w = targetRect.width
         let h = targetRect.height
-        guard w > 64, h > 64 else { return movNorm }
+        guard w > 64, h > 64 else { return warpSrc }
+        // M7: Enforce matching extents across reference, moving, and movingToWarp so transforms never silently misregister.
+        guard abs(movNorm.extent.width - w) <= 2.0, abs(movNorm.extent.height - h) <= 2.0 else { return nil }
+        if movingToWarp != nil {
+            guard abs(warpSrc.extent.width - w) <= 2.0, abs(warpSrc.extent.height - h) <= 2.0 else { return nil }
+        }
+
+        let isoAllowance = Float(max(1.0, min(1.85, 1.0 + max(0.0, Double(iso) - 200.0) / 2000.0)))
+        let effectiveMaxMAD = maxAcceptedMAD * isoAllowance
+        let inlierThr: Float = 18.0 * isoAllowance
 
         let regScale = min(1.0, regLongEdge / max(w, h))
         let refSmall = refNorm.transformed(by: CGAffineTransform(scaleX: regScale, y: regScale))
         let movSmall = movNorm.transformed(by: CGAffineTransform(scaleX: regScale, y: regScale))
 
-        let idErr = alignmentResidualMAD(reference: refNorm, candidate: movNorm, evalLongEdge: 320.0)
+        enum ChosenWarp {
+            case identity
+            case homography(simd_float3x3)
+            case translation(CGAffineTransform)
+        }
+
+        let idScore = alignmentRobustScore(reference: refNorm, candidate: movNorm, evalLongEdge: 320.0, inlierThreshold: inlierThr)
         var bestImg: CIImage = movNorm
-        var bestErr: Float = idErr
-        var usedTransform = false
+        var bestScore = idScore
+        var chosen: ChosenWarp = .identity
 
         let homReq = VNHomographicImageRegistrationRequest(targetedCIImage: movSmall)
         let handler = VNImageRequestHandler(ciImage: refSmall, options: [.ciContext: ciContext])
@@ -1260,11 +1438,12 @@ final class ImagePipeline {
             let candidates: [simd_float3x3] = [m, m.inverse]
             for mat in candidates {
                 if let warped = applyHomographyMatrix(mat, to: movNorm, targetRect: targetRect, regScale: regScale, maxCornerShiftFraction: maxCornerShiftFraction) {
-                    let err = alignmentResidualMAD(reference: refNorm, candidate: warped, evalLongEdge: 320.0)
-                    if err < bestErr {
-                        bestErr = err
+                    let sc = alignmentRobustScore(reference: refNorm, candidate: warped, evalLongEdge: 320.0, inlierThreshold: inlierThr)
+                    // H3: Compare candidates on UNCLAMPED error so sparse high-contrast edges aren't diluted by clamping!
+                    if sc.unclampedMAD < bestScore.unclampedMAD {
+                        bestScore = sc
                         bestImg = warped
-                        usedTransform = true
+                        chosen = .homography(mat)
                     }
                 }
             }
@@ -1273,53 +1452,101 @@ final class ImagePipeline {
         // Also check pure translation in case homography overfit on a low-texture scene
         if let shift = computeAlignmentTransform(reference: refNorm, moving: movNorm, maxShiftFraction: maxCornerShiftFraction) {
             let transImg = movNorm.transformed(by: shift).cropped(to: targetRect)
-            let transErr = alignmentResidualMAD(reference: refNorm, candidate: transImg, evalLongEdge: 320.0)
-            if transErr < bestErr {
-                bestErr = transErr
+            let sc = alignmentRobustScore(reference: refNorm, candidate: transImg, evalLongEdge: 320.0, inlierThreshold: inlierThr)
+            if sc.unclampedMAD < bestScore.unclampedMAD {
+                bestScore = sc
                 bestImg = transImg
-                usedTransform = (abs(shift.tx) > 0.01 || abs(shift.ty) > 0.01)
+                if abs(shift.tx) > 0.01 || abs(shift.ty) > 0.01 {
+                    chosen = .translation(shift)
+                } else {
+                    chosen = .identity
+                }
             }
         }
 
-        // Strict H-A2 acceptance gate:
-        // 1. Hard absolute MAD cap (default 15.0 for HQ/UP, 18.0 for high-ISO Night) — never blend unaligned frames!
-        // 2. Above 10 MAD: reject identity outright, and require transformed frames to beat identity by >=10%.
-        if !bestErr.isFinite || bestErr > maxAcceptedMAD {
+        // H3 Robust ISO-aware acceptance gate:
+        // 1. Reject globally misaligned frames (exceeds MAD cap or interior inliers below floor, default 72%).
+        // 2. When scene contains meaningful edges (>=3% pixels), also require >=68% edge-only inliers to block double-edge ghosts.
+        // 3. If unaligned identity genuinely disagreed on unclamped MAD (>16*isoAllowance), require an actual transform
+        //    that reduces unclamped MAD by >=8%.
+        if !bestScore.robustMAD.isFinite || bestScore.robustMAD > effectiveMaxMAD || bestScore.inlierFrac < minInlierFrac {
             return nil
         }
-        if bestErr > 10.0 {
-            if !usedTransform || bestErr > idErr * 0.90 {
+        let minEdgeInliers = max(0.60, minInlierFrac - 0.04)
+        if bestScore.edgeFrac >= 0.03 && bestScore.edgeInlierFrac < minEdgeInliers {
+            return nil
+        }
+        let usedTransform: Bool
+        switch chosen {
+        case .identity: usedTransform = false
+        case .homography, .translation: usedTransform = true
+        }
+        if idScore.unclampedMAD > 16.0 * isoAllowance {
+            if !usedTransform || bestScore.unclampedMAD > idScore.unclampedMAD * 0.92 {
                 return nil
             }
         }
 
+        var dx: CGFloat = 0
+        var dy: CGFloat = 0
         if refineSubPixel {
-            bestImg = refineSubPixelShift(reference: refNorm, warped: bestImg, targetRect: targetRect)
+            let sub = refineSubPixelShift(reference: refNorm, warped: bestImg, targetRect: targetRect)
+            dx = sub.dx
+            dy = sub.dy
         }
-        return bestImg
+
+        // Apply the verified transform to `warpSrc` (identical to `movNorm` unless proxy registration was used)
+        var finalWarped: CIImage
+        switch chosen {
+        case .identity:
+            finalWarped = warpSrc.cropped(to: targetRect)
+        case .homography(let mat):
+            if movingToWarp == nil {
+                finalWarped = bestImg
+            } else if let wLinear = applyHomographyMatrix(mat, to: warpSrc, targetRect: targetRect, regScale: regScale, maxCornerShiftFraction: maxCornerShiftFraction) {
+                finalWarped = wLinear
+            } else {
+                return nil
+            }
+        case .translation(let shift):
+            finalWarped = warpSrc.transformed(by: shift).cropped(to: targetRect)
+        }
+
+        if abs(dx) > 0.05 || abs(dy) > 0.05 {
+            finalWarped = finalWarped.transformed(by: CGAffineTransform(translationX: dx, y: dy)).cropped(to: targetRect)
+        }
+        return finalWarped
     }
 
     // MARK: - Strip-Streamed Homographic Multi-Frame HQ / HQ RAW / Ultra Pixel Super-Res Merge
 
-    /// Aligns all burst frames onto the SHARPEST anchor via full 3x3 photometrically-verified homography + sub-pixel polish,
-    /// streams 512-row horizontal strips (low RAM even at 48MP!) with 3x3 RGB patch + edge-gradient anti-ghosting,
-    /// eliminating edge ghosting halos and 48MP Jetsam OOM crashes!
+    /// Aligns all burst frames onto the shutter-click anchor (Frame 0 unless severely blurred) via verified 3x3
+    /// homography + sub-pixel polish, equalizes minor inter-frame brightness drift, and streams 512-row horizontal strips
+    /// with 3x3 RGB patch + edge-gradient Tukey biweight anti-ghosting.
+    /// Returns both the merged `CIImage` (for full grading/framing) and an ungraded merged `UIImage` for Photo Lab!
     func mergeMultiFrameCI(
         _ frames: [CIImage],
         upscaleFactor: CGFloat = 1.0,
-        iso: Float = 100
-    ) -> (image: CIImage, alignedCount: Int)? {
+        iso: Float = 100,
+        isLinearInput: Bool = false
+    ) -> (image: CIImage, ungradedUIImage: UIImage?, alignedCount: Int)? {
         guard !frames.isEmpty else { return nil }
 
-        // 1. Pick the SHARPEST frame as the reference anchor (shutter-press frame 0 is often the shakiest!)
+        // 1. Score sharpness of every burst frame, preferring Frame 0 (exact shutter-click moment!)
+        //    unless Frame 0 suffered severe shutter-press blur (<78% of the sharpest frame).
         let normalizedFrames = frames.map { normalizeOrigin($0) }
-        var scored: [(idx: Int, ci: CIImage, sharp: Float)] = normalizedFrames.enumerated().map { (i, ci) in
-            (i, ci, LunaNightAccumulator.sharpnessScore(of: ci, ciContext: ciContext))
+        let scores: [(idx: Int, ci: CIImage, sharp: Float)] = normalizedFrames.enumerated().map { (i, ci) in
+            (i, ci, LunaNightAccumulator.sharpnessScore(of: ci, isLinearInput: isLinearInput, ciContext: ciContext))
         }
-        scored.sort { $0.sharp > $1.sharp }
+        let sharpestEntry = scores.max(by: { $0.sharp < $1.sharp }) ?? scores[0]
+        // M3: Drop artificial 0.2 floor so dark low-contrast frames still evaluate the 78% rule proportionally
+        let bestSharp = max(sharpestEntry.sharp, 1e-4)
+        let anchorEntry = (scores[0].sharp >= bestSharp * 0.78) ? scores[0] : sharpestEntry
+        let others = scores
+            .filter { $0.idx != anchorEntry.idx }
+            .sorted { $0.sharp > $1.sharp }
 
-        let base = scored[0].ci
-        let bestSharp = max(scored[0].sharp, 0.2)
+        let base = anchorEntry.ci
         let baseW = base.extent.width
         let baseH = base.extent.height
 
@@ -1344,32 +1571,128 @@ final class ImagePipeline {
             return ci.cropped(to: targetRect)
         }
 
-        if scored.count == 1 {
-            return (scaleToTarget(base), 1)
+        func makeLabUIImage(from ci: CIImage) -> UIImage? {
+            let ext = ci.extent
+            let maxLabEdge: CGFloat = 3072.0
+            let sc = min(1.0, maxLabEdge / max(1.0, max(ext.width, ext.height)))
+            let imgCI: CIImage
+            if sc < 0.999 {
+                imgCI = normalizeOrigin(ci).transformed(by: CGAffineTransform(scaleX: sc, y: sc))
+            } else {
+                imgCI = normalizeOrigin(ci)
+            }
+            guard let cg = ciContext.createCGImage(imgCI, from: imgCI.extent) else { return nil }
+            return UIImage(cgImage: cg)
+        }
+
+        // B4 + M5: Derive Lab image directly from the already-materialized pre-sharpen merged `CGImage`
+        // (zero extra CIContext render; identical ungraded master for both <=4096 and 48MP paths!)
+        func makeDownscaledLabImage(from cg: CGImage, maxEdge: Int = 3072) -> UIImage? {
+            let w = cg.width, h = cg.height
+            let longEdge = max(w, h)
+            if longEdge <= maxEdge {
+                return UIImage(cgImage: cg)
+            }
+            let sc = Double(maxEdge) / Double(longEdge)
+            let dw = max(1, Int((Double(w) * sc).rounded()))
+            let dh = max(1, Int((Double(h) * sc).rounded()))
+            let bi = CGImageAlphaInfo.premultipliedLast.rawValue
+            guard let ctx = CGContext(
+                data: nil, width: dw, height: dh,
+                bitsPerComponent: 8, bytesPerRow: dw * 4,
+                space: colorSpace, bitmapInfo: bi
+            ) else { return nil }
+            ctx.interpolationQuality = .high
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: dw, height: dh))
+            guard let scaledCG = ctx.makeImage() else { return nil }
+            return UIImage(cgImage: scaledCG)
+        }
+
+        if others.isEmpty {
+            let scaled = scaleToTarget(base)
+            return (scaled, makeLabUIImage(from: scaled), 1)
+        }
+
+        // H4: Measure true linear luminance via float32 RGBAf probe (no 8-bit clipping of HDR highlights!)
+        func meanLinearLuma(_ ci: CIImage) -> Float {
+            let ext = ci.extent
+            guard ext.width > 8, ext.height > 8 else { return 0.2 }
+            let sm = normalizeOrigin(ci).transformed(by: CGAffineTransform(scaleX: 64.0 / ext.width, y: 64.0 / ext.height))
+            var fBuf = [Float](repeating: 0, count: 64 * 64 * 4)
+            let renderCS = isLinearInput ? linearColorSpace : srgbColorSpace
+            ciContext.render(
+                sm,
+                toBitmap: &fBuf,
+                rowBytes: 64 * 4 * MemoryLayout<Float>.stride,
+                bounds: CGRect(x: 0, y: 0, width: 64, height: 64),
+                format: .RGBAf,
+                colorSpace: renderCS
+            )
+            var sum: Double = 0
+            var cnt = 0
+            for i in 0..<(64 * 64) {
+                let p = i * 4
+                if fBuf[p + 3] < 0.96 { continue }
+                let r: Double, g: Double, bl: Double
+                if isLinearInput {
+                    r = max(0.0, Double(fBuf[p]))
+                    g = max(0.0, Double(fBuf[p + 1]))
+                    bl = max(0.0, Double(fBuf[p + 2]))
+                } else {
+                    let sr = max(0.0, Double(fBuf[p]))
+                    let sg = max(0.0, Double(fBuf[p + 1]))
+                    let sb = max(0.0, Double(fBuf[p + 2]))
+                    r = sr <= 0.04045 ? sr / 12.92 : pow((sr + 0.055) / 1.055, 2.4)
+                    g = sg <= 0.04045 ? sg / 12.92 : pow((sg + 0.055) / 1.055, 2.4)
+                    bl = sb <= 0.04045 ? sb / 12.92 : pow((sb + 0.055) / 1.055, 2.4)
+                }
+                sum += 0.2126 * r + 0.7152 * g + 0.0722 * bl
+                cnt += 1
+            }
+            return Float(sum / Double(max(1, cnt)))
         }
 
         // 2. Build lazy aligned CIImage graphs for all sharp, well-aligned frames (zero full-frame bitmap RAM!)
         var alignedTargets: [CIImage] = [scaleToTarget(base)]
-        for k in 1..<scored.count {
+        var frameSharpWeights: [Float] = [1.0]
+        var frameLinGains: [Float] = [1.0]
+        let baseMeanLin = meanLinearLuma(base)
+        // H2: Compute proxy EV ONCE from the anchor and apply identically to both reference and candidates
+        let sharedProxyEV = computeAlignmentProxyEV(for: base, isLinearInput: isLinearInput)
+        let useProxy = isLinearInput || sharedProxyEV > 0.1
+        let refAlignImg = useProxy ? applyAlignmentProxy(base, evLift: sharedProxyEV, isLinearInput: isLinearInput) : base
+
+        for cand in others {
             // Reject mid-burst orientation / dimension mismatches cleanly
-            let candExt = scored[k].ci.extent
+            let candExt = cand.ci.extent
             guard abs(candExt.width - baseW) <= 2, abs(candExt.height - baseH) <= 2 else { continue }
-            // Reject motion-blurred frames (< 72% of sharpest anchor)
-            if scored[k].sharp < bestSharp * 0.72 { continue }
+            // Reject badly motion-blurred frames (< 65% of sharpest frame)
+            if cand.sharp < bestSharp * 0.65 { continue }
+            let movAlignImg = useProxy ? applyAlignmentProxy(cand.ci, evLift: sharedProxyEV, isLinearInput: isLinearInput) : cand.ci
             guard let warped = alignImageHomography(
-                reference: base,
-                moving: scored[k].ci,
-                maxCornerShiftFraction: 0.065,
-                refineSubPixel: true
+                reference: refAlignImg,
+                moving: movAlignImg,
+                movingToWarp: useProxy ? cand.ci : nil,
+                maxCornerShiftFraction: 0.085,
+                refineSubPixel: true,
+                maxAcceptedMAD: 16.0,
+                iso: iso
             ) else {
                 continue
             }
+            let candMean = meanLinearLuma(warped)
+            var gain = baseMeanLin / max(candMean, 1e-4)
+            gain = max(0.84, min(1.20, gain))
+            if abs(gain - 1.0) < 0.025 { gain = 1.0 }
+            let q = min(1.0, cand.sharp / bestSharp)
             alignedTargets.append(scaleToTarget(warped))
+            frameSharpWeights.append(max(0.45, q * q))
+            frameLinGains.append(gain)
         }
 
         let alignedCount = alignedTargets.count
         if alignedCount == 1 {
-            return (alignedTargets[0], 1)
+            return (alignedTargets[0], makeLabUIImage(from: alignedTargets[0]), 1)
         }
 
         let toLin: [Float] = (0..<256).map { i in
@@ -1384,20 +1707,96 @@ final class ImagePipeline {
             return UInt8(max(0, min(255, Int(s * 255.0 + 0.5))))
         }
 
-        // ISO-adaptive tight RGB patch threshold (strict on edges so zero double-edge ghosting ever survives!)
-        let isoBoost = Float(max(1.0, min(2.0, sqrt(Double(max(100, iso)) / 100.0))))
-        let basePatchThr: Float = (upscaleFactor > 1.1 ? 11.5 : 10.5) * isoBoost
+        @inline(__always)
+        func linToSrgbHDR(_ x: Float) -> UInt8 {
+            // C1-smooth highlight rolloff past 0.85 preserves stacked >1.0 HDR linear RAW latitude into display sRGB
+            let v = max(0, x)
+            let mapped = v <= 0.85 ? v : (0.85 + 0.15 * tanh((v - 0.85) / 0.15))
+            return linToSrgb(mapped)
+        }
 
-        // 3. Stream in 512-row horizontal strips into a SINGLE zero-copy output buffer (no duplicate 195MB Data copy!).
-        // Note: CoreImage render(toBitmap:bounds:) renders with CoreImage y=0 at bottom and bitmap row 0 at top of bounds!
+        @inline(__always)
+        func linToPerceptual255(_ lin: Float) -> Float {
+            let v = max(0, lin)
+            if v <= 0.0031308 {
+                return 12.92 * v * 255.0
+            } else if v <= 1.0 {
+                return (1.055 * pow(v, 1.0 / 2.4) - 0.055) * 255.0
+            } else {
+                // Unclamped linear extension past 1.0 so bright moving highlights never clip to 255 and blind Tukey!
+                return 255.0 + (v - 1.0) * 180.0
+            }
+        }
+
+        // H5: Cap high-ISO threshold boost tightly (<=1.50x) and apply a sharp 1.30x Tukey cutoff
+        // so moving subjects are never ghost-blended even at high ISO!
+        let isoBoost = Float(max(1.0, min(1.50, sqrt(Double(max(100, iso)) / 100.0))))
+        let basePatchThr: Float = (upscaleFactor > 1.1 ? 11.0 : 10.0) * isoBoost
+
+        // 3. Stream in adaptive horizontal strips (B4: file-backed PROT_READ mmap for >64MB 48MP outputs eliminates the
+        //    195MB dirty heap allocation; incremental labCtx draws each strip into a <=3072px Lab master on the fly!).
+        // H4: For linear RAW (`isLinearInput == true`), render strips in float32 `.RGBAf` (`linearSRGB`) so HDR >1.0
+        // linear photons are NEVER clipped before stacking or Tukey comparison!
         let outByteCount = targetW * targetH * 4
-        let outRawPtr = UnsafeMutableRawPointer.allocate(byteCount: outByteCount, alignment: 16)
-        let outBytes = outRawPtr.bindMemory(to: UInt8.self, capacity: outByteCount)
-        let stripH = 512
+        let stripH = isLinearInput
+            ? (targetW > 5500 ? 64 : 128)
+            : (targetW > 5500 ? 128 : (targetW > 3500 ? 256 : 512))
         let pad = 1 // 1px halo for full 3x3 patch comparison
+
+        let useMmapOutput = outByteCount > 64 * 1024 * 1024
+        var mmapFD: Int32 = -1
+        var mmapWriteFailed = false
+        var heapOutPtr: UnsafeMutableRawPointer? = nil
+        var labCtx: CGContext? = nil
+        var labW = 0
+        var labH = 0
+
+        if useMmapOutput {
+            let tempPath = FileManager.default.temporaryDirectory
+                .appendingPathComponent("xpan_merge_\(UUID().uuidString).rgba").path
+            let fd = open(tempPath, O_RDWR | O_CREAT | O_TRUNC, 0o600)
+            if fd >= 0 {
+                // Immediately unlink so APFS auto-reclaims disk blocks on close/munmap or crash (zero orphaned temp files!)
+                _ = unlink(tempPath)
+                mmapFD = fd
+                let longEdge = max(targetW, targetH)
+                let labSc = min(1.0, 3072.0 / Double(max(1, longEdge)))
+                labW = max(1, Int((Double(targetW) * labSc).rounded()))
+                labH = max(1, Int((Double(targetH) * labSc).rounded()))
+                let bi = CGImageAlphaInfo.premultipliedLast.rawValue
+                if let ctx = CGContext(
+                    data: nil, width: labW, height: labH,
+                    bitsPerComponent: 8, bytesPerRow: labW * 4,
+                    space: colorSpace, bitmapInfo: bi
+                ) {
+                    ctx.interpolationQuality = .high
+                    labCtx = ctx
+                }
+            }
+        }
+        if mmapFD < 0 {
+            heapOutPtr = UnsafeMutableRawPointer.allocate(byteCount: outByteCount, alignment: 16)
+        }
+        let heapOutBytes = heapOutPtr?.bindMemory(to: UInt8.self, capacity: outByteCount)
+
+        func writeAllBytes(_ fd: Int32, _ ptr: UnsafeRawPointer, count total: Int) -> Bool {
+            var offset = 0
+            while offset < total {
+                let n = write(fd, ptr.advanced(by: offset), total - offset)
+                if n > 0 {
+                    offset += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    return false
+                }
+            }
+            return true
+        }
 
         var yTop = 0
         while yTop < targetH {
+            if mmapWriteFailed { break }
             autoreleasepool {
                 let rowCount = min(stripH, targetH - yTop)
                 let srcTop = max(0, yTop - pad)
@@ -1408,126 +1807,363 @@ final class ImagePipeline {
                 let bandRect = CGRect(x: 0, y: ciMinY, width: targetW, height: bandH)
                 let bandPixels = targetW * bandH
 
-                var baseRGBA = [UInt8](repeating: 0, count: bandPixels * 4)
-                ciContext.render(alignedTargets[0], toBitmap: &baseRGBA, rowBytes: targetW * 4, bounds: bandRect, format: .RGBA8, colorSpace: colorSpace)
-
                 var accR = [Float](repeating: 0, count: bandPixels)
                 var accG = [Float](repeating: 0, count: bandPixels)
                 var accB = [Float](repeating: 0, count: bandPixels)
                 var accW = [Float](repeating: 1.0, count: bandPixels)
-                for i in 0..<bandPixels {
-                    let p = i * 4
-                    accR[i] = toLin[Int(baseRGBA[p])]
-                    accG[i] = toLin[Int(baseRGBA[p + 1])]
-                    accB[i] = toLin[Int(baseRGBA[p + 2])]
-                }
 
-                var movRGBA = [UInt8](repeating: 0, count: bandPixels * 4)
-                for fIdx in 1..<alignedCount {
-                    ciContext.render(alignedTargets[fIdx], toBitmap: &movRGBA, rowBytes: targetW * 4, bounds: bandRect, format: .RGBA8, colorSpace: colorSpace)
+                if isLinearInput {
+                    // True unclamped float32 linear RAW strip fusion (zero >1.0 clipping — H4!)
+                    var baseRGBAf = [Float](repeating: 0, count: bandPixels * 4)
+                    ciContext.render(
+                        alignedTargets[0],
+                        toBitmap: &baseRGBAf,
+                        rowBytes: targetW * 4 * MemoryLayout<Float>.stride,
+                        bounds: bandRect,
+                        format: .RGBAf,
+                        colorSpace: linearColorSpace
+                    )
+                    var baseP = [Float](repeating: 0, count: bandPixels * 3)
+                    for i in 0..<bandPixels {
+                        let p = i * 4
+                        let q = i * 3
+                        let lr = max(0, baseRGBAf[p])
+                        let lg = max(0, baseRGBAf[p + 1])
+                        let lb = max(0, baseRGBAf[p + 2])
+                        accR[i] = lr; accG[i] = lg; accB[i] = lb
+                        baseP[q] = linToPerceptual255(lr)
+                        baseP[q + 1] = linToPerceptual255(lg)
+                        baseP[q + 2] = linToPerceptual255(lb)
+                    }
 
-                    for by in 0..<bandH {
-                        let yPrev = max(0, by - 1) * targetW
-                        let yCur = by * targetW
-                        let yNext = min(bandH - 1, by + 1) * targetW
-                        for bx in 0..<targetW {
-                            let i = yCur + bx
+                    var movRGBAf = [Float](repeating: 0, count: bandPixels * 4)
+                    var movP = [Float](repeating: 0, count: bandPixels * 3)
+                    for fIdx in 1..<alignedCount {
+                        ciContext.render(
+                            alignedTargets[fIdx],
+                            toBitmap: &movRGBAf,
+                            rowBytes: targetW * 4 * MemoryLayout<Float>.stride,
+                            bounds: bandRect,
+                            format: .RGBAf,
+                            colorSpace: linearColorSpace
+                        )
+                        let fSharpW = frameSharpWeights[fIdx]
+                        let fGain = frameLinGains[fIdx]
+                        for i in 0..<bandPixels {
                             let p = i * 4
-                            // Reject out-of-frame warped border pixels cleanly (alpha < 250)
-                            if movRGBA[p + 3] < 250 { continue }
+                            let q = i * 3
+                            movP[q] = linToPerceptual255(max(0, movRGBAf[p]) * fGain)
+                            movP[q + 1] = linToPerceptual255(max(0, movRGBAf[p + 1]) * fGain)
+                            movP[q + 2] = linToPerceptual255(max(0, movRGBAf[p + 2]) * fGain)
+                        }
 
-                            let br = Int(baseRGBA[p]), bg = Int(baseRGBA[p + 1]), bb = Int(baseRGBA[p + 2])
-                            let mr = Int(movRGBA[p]), mg = Int(movRGBA[p + 1]), mb = Int(movRGBA[p + 2])
+                        for by in 0..<bandH {
+                            let yPrev = max(0, by - 1) * targetW
+                            let yCur = by * targetW
+                            let yNext = min(bandH - 1, by + 1) * targetW
+                            for bx in 0..<targetW {
+                                let i = yCur + bx
+                                let p = i * 4
+                                if movRGBAf[p + 3] < 0.96 { continue }
+                                let q = i * 3
+                                let brP = baseP[q], bgP = baseP[q + 1], bbP = baseP[q + 2]
+                                let mrP = movP[q], mgP = movP[q + 1], mbP = movP[q + 2]
 
-                            // Center pixel max-RGB delta (catches colored moving objects even with identical luma!)
-                            let cDiff = Float(max(abs(mr - br), max(abs(mg - bg), abs(mb - bb))))
+                                var cDiff = max(abs(mrP - brP), max(abs(mgP - bgP), abs(mbP - bbP)))
+                                let blr = max(0, baseRGBAf[p]), blg = max(0, baseRGBAf[p + 1]), blb = max(0, baseRGBAf[p + 2])
+                                let mlr = max(0, movRGBAf[p]) * fGain, mlg = max(0, movRGBAf[p + 1]) * fGain, mlb = max(0, movRGBAf[p + 2]) * fGain
+                                if blr >= 0.75 || blg >= 0.75 || blb >= 0.75 || mlr >= 0.75 || mlg >= 0.75 || mlb >= 0.75 {
+                                    let linDiff = max(abs(mlr - blr), max(abs(mlg - blg), abs(mlb - blb))) * 255.0
+                                    cDiff = max(cDiff, linDiff)
+                                }
 
-                            // Full 3x3 (9-tap incl. diagonals) RGB patch difference catches diagonal & sub-pixel ghosting!
-                            let xL = max(0, bx - 1)
-                            let xR = min(targetW - 1, bx + 1)
-                            let pL  = (yCur + xL) * 4
-                            let pR  = (yCur + xR) * 4
-                            let pU  = (yPrev + bx) * 4
-                            let pD  = (yNext + bx) * 4
-                            let pUL = (yPrev + xL) * 4
-                            let pUR = (yPrev + xR) * 4
-                            let pDL = (yNext + xL) * 4
-                            let pDR = (yNext + xR) * 4
+                                let xL = max(0, bx - 1)
+                                let xR = min(targetW - 1, bx + 1)
+                                let qL  = (yCur + xL) * 3
+                                let qR  = (yCur + xR) * 3
+                                let qU  = (yPrev + bx) * 3
+                                let qD  = (yNext + bx) * 3
+                                let qUL = (yPrev + xL) * 3
+                                let qUR = (yPrev + xR) * 3
+                                let qDL = (yNext + xL) * 3
+                                let qDR = (yNext + xR) * 3
 
-                            let patchSum =
-                                abs(mr - br) + abs(mg - bg) + abs(mb - bb) +
-                                abs(Int(movRGBA[pL]) - Int(baseRGBA[pL])) + abs(Int(movRGBA[pL + 1]) - Int(baseRGBA[pL + 1])) + abs(Int(movRGBA[pL + 2]) - Int(baseRGBA[pL + 2])) +
-                                abs(Int(movRGBA[pR]) - Int(baseRGBA[pR])) + abs(Int(movRGBA[pR + 1]) - Int(baseRGBA[pR + 1])) + abs(Int(movRGBA[pR + 2]) - Int(baseRGBA[pR + 2])) +
-                                abs(Int(movRGBA[pU]) - Int(baseRGBA[pU])) + abs(Int(movRGBA[pU + 1]) - Int(baseRGBA[pU + 1])) + abs(Int(movRGBA[pU + 2]) - Int(baseRGBA[pU + 2])) +
-                                abs(Int(movRGBA[pD]) - Int(baseRGBA[pD])) + abs(Int(movRGBA[pD + 1]) - Int(baseRGBA[pD + 1])) + abs(Int(movRGBA[pD + 2]) - Int(baseRGBA[pD + 2])) +
-                                abs(Int(movRGBA[pUL]) - Int(baseRGBA[pUL])) + abs(Int(movRGBA[pUL + 1]) - Int(baseRGBA[pUL + 1])) + abs(Int(movRGBA[pUL + 2]) - Int(baseRGBA[pUL + 2])) +
-                                abs(Int(movRGBA[pUR]) - Int(baseRGBA[pUR])) + abs(Int(movRGBA[pUR + 1]) - Int(baseRGBA[pUR + 1])) + abs(Int(movRGBA[pUR + 2]) - Int(baseRGBA[pUR + 2])) +
-                                abs(Int(movRGBA[pDL]) - Int(baseRGBA[pDL])) + abs(Int(movRGBA[pDL + 1]) - Int(baseRGBA[pDL + 1])) + abs(Int(movRGBA[pDL + 2]) - Int(baseRGBA[pDL + 2])) +
-                                abs(Int(movRGBA[pDR]) - Int(baseRGBA[pDR])) + abs(Int(movRGBA[pDR + 1]) - Int(baseRGBA[pDR + 1])) + abs(Int(movRGBA[pDR + 2]) - Int(baseRGBA[pDR + 2]))
-                            let patchMean = Float(patchSum) / 27.0
+                                let patchSum: Float =
+                                    abs(mrP - brP) + abs(mgP - bgP) + abs(mbP - bbP) +
+                                    abs(movP[qL] - baseP[qL]) + abs(movP[qL + 1] - baseP[qL + 1]) + abs(movP[qL + 2] - baseP[qL + 2]) +
+                                    abs(movP[qR] - baseP[qR]) + abs(movP[qR + 1] - baseP[qR + 1]) + abs(movP[qR + 2] - baseP[qR + 2]) +
+                                    abs(movP[qU] - baseP[qU]) + abs(movP[qU + 1] - baseP[qU + 1]) + abs(movP[qU + 2] - baseP[qU + 2]) +
+                                    abs(movP[qD] - baseP[qD]) + abs(movP[qD + 1] - baseP[qD + 1]) + abs(movP[qD + 2] - baseP[qD + 2]) +
+                                    abs(movP[qUL] - baseP[qUL]) + abs(movP[qUL + 1] - baseP[qUL + 1]) + abs(movP[qUL + 2] - baseP[qUL + 2]) +
+                                    abs(movP[qUR] - baseP[qUR]) + abs(movP[qUR + 1] - baseP[qUR + 1]) + abs(movP[qUR + 2] - baseP[qUR + 2]) +
+                                    abs(movP[qDL] - baseP[qDL]) + abs(movP[qDL + 1] - baseP[qDL + 1]) + abs(movP[qDL + 2] - baseP[qDL + 2]) +
+                                    abs(movP[qDR] - baseP[qDR]) + abs(movP[qDR + 1] - baseP[qDR + 1]) + abs(movP[qDR + 2] - baseP[qDR + 2])
+                                let patchMean = patchSum / 27.0
 
-                            // Full-RGB local edge gradient (catches pure R/B neon & signage edges as well as green!)
-                            let gradR = abs(Int(baseRGBA[pR]) - Int(baseRGBA[pL])) + abs(Int(baseRGBA[pD]) - Int(baseRGBA[pU]))
-                            let gradG = abs(Int(baseRGBA[pR + 1]) - Int(baseRGBA[pL + 1])) + abs(Int(baseRGBA[pD + 1]) - Int(baseRGBA[pU + 1]))
-                            let gradB = abs(Int(baseRGBA[pR + 2]) - Int(baseRGBA[pL + 2])) + abs(Int(baseRGBA[pD + 2]) - Int(baseRGBA[pU + 2]))
-                            let grad = Float(max(gradR, max(gradG, gradB)))
-                            let edgeTighten: Float = 1.0 / (1.0 + grad / 36.0)
-                            let luma = 0.299 * Float(br) + 0.587 * Float(bg) + 0.114 * Float(bb)
-                            let thr = max(5.5, basePatchThr * sqrt(1.0 + luma / 64.0) * (0.42 + 0.58 * edgeTighten))
+                                let gradR = abs(baseP[qR] - baseP[qL]) + abs(baseP[qD] - baseP[qU])
+                                let gradG = abs(baseP[qR + 1] - baseP[qL + 1]) + abs(baseP[qD + 1] - baseP[qU + 1])
+                                let gradB = abs(baseP[qR + 2] - baseP[qL + 2]) + abs(baseP[qD + 2] - baseP[qU + 2])
+                                let grad = min(510.0, max(gradR, max(gradG, gradB)))
+                                let edgeTighten: Float = 1.0 / (1.0 + grad / 36.0)
+                                let luma = min(255.0, 0.299 * brP + 0.587 * bgP + 0.114 * bbP)
+                                let thr = max(5.0, basePatchThr * sqrt(1.0 + luma / 255.0) * (0.45 + 0.55 * edgeTighten))
 
-                            // Combine patch + center RGB error with sharp Tukey biweight cutoff (hard 0 past 1.8*thr!)
-                            let effDiff = max(patchMean, cDiff * 0.72)
-                            let u = effDiff / (thr * 1.8)
-                            if u < 1.0 {
-                                let t = 1.0 - u * u
-                                let wt = t * t
-                                accR[i] += toLin[mr] * wt
-                                accG[i] += toLin[mg] * wt
-                                accB[i] += toLin[mb] * wt
-                                accW[i] += wt
+                                let effDiff = max(patchMean, cDiff * 0.78)
+                                let u = effDiff / (thr * 1.30)
+                                if u < 1.0 {
+                                    let t = 1.0 - u * u
+                                    let wt = t * t * fSharpW
+                                    accR[i] += mlr * wt
+                                    accG[i] += mlg * wt
+                                    accB[i] += mlb * wt
+                                    accW[i] += wt
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Lean 8-bit sRGB JPEG strip fusion (source JPEGs are bounded [0,1]; keeps 48MP Ultra Pixel RAM low!)
+                    var baseRGBA = [UInt8](repeating: 0, count: bandPixels * 4)
+                    ciContext.render(alignedTargets[0], toBitmap: &baseRGBA, rowBytes: targetW * 4, bounds: bandRect, format: .RGBA8, colorSpace: colorSpace)
+                    for i in 0..<bandPixels {
+                        let p = i * 4
+                        accR[i] = toLin[Int(baseRGBA[p])]
+                        accG[i] = toLin[Int(baseRGBA[p + 1])]
+                        accB[i] = toLin[Int(baseRGBA[p + 2])]
+                    }
+
+                    var movRGBA = [UInt8](repeating: 0, count: bandPixels * 4)
+                    for fIdx in 1..<alignedCount {
+                        ciContext.render(alignedTargets[fIdx], toBitmap: &movRGBA, rowBytes: targetW * 4, bounds: bandRect, format: .RGBA8, colorSpace: colorSpace)
+                        let fSharpW = frameSharpWeights[fIdx]
+                        let fGain = frameLinGains[fIdx]
+                        let movEq: [Float] = (0..<256).map { linToPerceptual255(toLin[$0] * fGain) }
+
+                        for by in 0..<bandH {
+                            let yPrev = max(0, by - 1) * targetW
+                            let yCur = by * targetW
+                            let yNext = min(bandH - 1, by + 1) * targetW
+                            for bx in 0..<targetW {
+                                let i = yCur + bx
+                                let p = i * 4
+                                // Reject out-of-frame warped border pixels cleanly (alpha < 250)
+                                if movRGBA[p + 3] < 250 { continue }
+
+                                let br = Int(baseRGBA[p]), bg = Int(baseRGBA[p + 1]), bb = Int(baseRGBA[p + 2])
+                                let mrRaw = Int(movRGBA[p]), mgRaw = Int(movRGBA[p + 1]), mbRaw = Int(movRGBA[p + 2])
+                                let mr = movEq[mrRaw], mg = movEq[mgRaw], mb = movEq[mbRaw]
+
+                                // Center pixel max-RGB delta in exact gain-matched sRGB + linear-highlight delta (H4)
+                                var cDiff = max(abs(mr - Float(br)), max(abs(mg - Float(bg)), abs(mb - Float(bb))))
+                                if br >= 225 || bg >= 225 || bb >= 225 || mrRaw >= 225 || mgRaw >= 225 || mbRaw >= 225 {
+                                    let linDiff = max(
+                                        abs(toLin[mrRaw] * fGain - toLin[br]),
+                                        max(abs(toLin[mgRaw] * fGain - toLin[bg]), abs(toLin[mbRaw] * fGain - toLin[bb]))
+                                    ) * 255.0
+                                    cDiff = max(cDiff, linDiff)
+                                }
+
+                                // Full 3x3 (9-tap incl. diagonals) RGB patch difference catches diagonal & sub-pixel ghosting!
+                                let xL = max(0, bx - 1)
+                                let xR = min(targetW - 1, bx + 1)
+                                let pL  = (yCur + xL) * 4
+                                let pR  = (yCur + xR) * 4
+                                let pU  = (yPrev + bx) * 4
+                                let pD  = (yNext + bx) * 4
+                                let pUL = (yPrev + xL) * 4
+                                let pUR = (yPrev + xR) * 4
+                                let pDL = (yNext + xL) * 4
+                                let pDR = (yNext + xR) * 4
+
+                                let patchSum: Float =
+                                    abs(mr - Float(br)) + abs(mg - Float(bg)) + abs(mb - Float(bb)) +
+                                    abs(movEq[Int(movRGBA[pL])] - Float(baseRGBA[pL])) + abs(movEq[Int(movRGBA[pL + 1])] - Float(baseRGBA[pL + 1])) + abs(movEq[Int(movRGBA[pL + 2])] - Float(baseRGBA[pL + 2])) +
+                                    abs(movEq[Int(movRGBA[pR])] - Float(baseRGBA[pR])) + abs(movEq[Int(movRGBA[pR + 1])] - Float(baseRGBA[pR + 1])) + abs(movEq[Int(movRGBA[pR + 2])] - Float(baseRGBA[pR + 2])) +
+                                    abs(movEq[Int(movRGBA[pU])] - Float(baseRGBA[pU])) + abs(movEq[Int(movRGBA[pU + 1])] - Float(baseRGBA[pU + 1])) + abs(movEq[Int(movRGBA[pU + 2])] - Float(baseRGBA[pU + 2])) +
+                                    abs(movEq[Int(movRGBA[pD])] - Float(baseRGBA[pD])) + abs(movEq[Int(movRGBA[pD + 1])] - Float(baseRGBA[pD + 1])) + abs(movEq[Int(movRGBA[pD + 2])] - Float(baseRGBA[pD + 2])) +
+                                    abs(movEq[Int(movRGBA[pUL])] - Float(baseRGBA[pUL])) + abs(movEq[Int(movRGBA[pUL + 1])] - Float(baseRGBA[pUL + 1])) + abs(movEq[Int(movRGBA[pUL + 2])] - Float(baseRGBA[pUL + 2])) +
+                                    abs(movEq[Int(movRGBA[pUR])] - Float(baseRGBA[pUR])) + abs(movEq[Int(movRGBA[pUR + 1])] - Float(baseRGBA[pUR + 1])) + abs(movEq[Int(movRGBA[pUR + 2])] - Float(baseRGBA[pUR + 2])) +
+                                    abs(movEq[Int(movRGBA[pDL])] - Float(baseRGBA[pDL])) + abs(movEq[Int(movRGBA[pDL + 1])] - Float(baseRGBA[pDL + 1])) + abs(movEq[Int(movRGBA[pDL + 2])] - Float(baseRGBA[pDL + 2])) +
+                                    abs(movEq[Int(movRGBA[pDR])] - Float(baseRGBA[pDR])) + abs(movEq[Int(movRGBA[pDR + 1])] - Float(baseRGBA[pDR + 1])) + abs(movEq[Int(movRGBA[pDR + 2])] - Float(baseRGBA[pDR + 2]))
+                                let patchMean = patchSum / 27.0
+
+                                // Full-RGB local edge gradient (catches pure R/B neon & signage edges as well as green!)
+                                let gradR = abs(Int(baseRGBA[pR]) - Int(baseRGBA[pL])) + abs(Int(baseRGBA[pD]) - Int(baseRGBA[pU]))
+                                let gradG = abs(Int(baseRGBA[pR + 1]) - Int(baseRGBA[pL + 1])) + abs(Int(baseRGBA[pD + 1]) - Int(baseRGBA[pU + 1]))
+                                let gradB = abs(Int(baseRGBA[pR + 2]) - Int(baseRGBA[pL + 2])) + abs(Int(baseRGBA[pD + 2]) - Int(baseRGBA[pU + 2]))
+                                let grad = Float(max(gradR, max(gradG, gradB)))
+                                let edgeTighten: Float = 1.0 / (1.0 + grad / 36.0)
+                                let luma = 0.299 * Float(br) + 0.587 * Float(bg) + 0.114 * Float(bb)
+                                let thr = max(5.0, basePatchThr * sqrt(1.0 + luma / 255.0) * (0.45 + 0.55 * edgeTighten))
+
+                                // H5: Sharp Tukey biweight cutoff (hard 0 past 1.30*thr!)
+                                let effDiff = max(patchMean, cDiff * 0.78)
+                                let u = effDiff / (thr * 1.30)
+                                if u < 1.0 {
+                                    let t = 1.0 - u * u
+                                    let wt = t * t * fSharpW
+                                    accR[i] += toLin[mrRaw] * fGain * wt
+                                    accG[i] += toLin[mgRaw] * fGain * wt
+                                    accB[i] += toLin[mbRaw] * fGain * wt
+                                    accW[i] += wt
+                                }
                             }
                         }
                     }
                 }
 
-                // Write valid rows (skipping top/bottom overlap padding) directly into single output buffer
+                // Write valid rows (skipping top/bottom overlap padding)
                 let validStart = yTop - srcTop
-                for r in 0..<rowCount {
-                    let srcRow = (validStart + r) * targetW
-                    let dstRow = (yTop + r) * targetW
-                    for x in 0..<targetW {
-                        let si = srcRow + x
-                        let invW = 1.0 / max(accW[si], 1e-5)
-                        let dp = (dstRow + x) * 4
-                        outBytes[dp] = linToSrgb(accR[si] * invW)
-                        outBytes[dp + 1] = linToSrgb(accG[si] * invW)
-                        outBytes[dp + 2] = linToSrgb(accB[si] * invW)
-                        outBytes[dp + 3] = 255
+                if mmapFD >= 0 {
+                    // B4: Stream 4.1MB strip to unlinked temp file + hand off zero-copy to CGDataProvider for labCtx
+                    // (eliminates both the 195MB dirty heap buffer AND the 4MB per-strip Data copy!).
+                    let stripByteCount = targetW * rowCount * 4
+                    let stripRawPtr = UnsafeMutableRawPointer.allocate(byteCount: stripByteCount, alignment: 16)
+                    let stripOut = stripRawPtr.bindMemory(to: UInt8.self, capacity: stripByteCount)
+                    for r in 0..<rowCount {
+                        let srcRow = (validStart + r) * targetW
+                        let dstRow = r * targetW
+                        if isLinearInput {
+                            for x in 0..<targetW {
+                                let si = srcRow + x
+                                let invW = 1.0 / max(accW[si], 1e-5)
+                                let dp = (dstRow + x) * 4
+                                stripOut[dp] = linToSrgbHDR(accR[si] * invW)
+                                stripOut[dp + 1] = linToSrgbHDR(accG[si] * invW)
+                                stripOut[dp + 2] = linToSrgbHDR(accB[si] * invW)
+                                stripOut[dp + 3] = 255
+                            }
+                        } else {
+                            for x in 0..<targetW {
+                                let si = srcRow + x
+                                let invW = 1.0 / max(accW[si], 1e-5)
+                                let dp = (dstRow + x) * 4
+                                stripOut[dp] = linToSrgb(accR[si] * invW)
+                                stripOut[dp + 1] = linToSrgb(accG[si] * invW)
+                                stripOut[dp + 2] = linToSrgb(accB[si] * invW)
+                                stripOut[dp + 3] = 255
+                            }
+                        }
+                    }
+                    if !writeAllBytes(mmapFD, stripRawPtr, count: stripByteCount) {
+                        stripRawPtr.deallocate()
+                        mmapWriteFailed = true
+                    } else if let ctx = labCtx,
+                              let sp = CGDataProvider(
+                                dataInfo: stripRawPtr,
+                                data: stripRawPtr,
+                                size: stripByteCount,
+                                releaseData: { info, _, _ in info?.deallocate() }
+                              ) {
+                        if let stripCG = CGImage(
+                            width: targetW, height: rowCount,
+                            bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: targetW * 4,
+                            space: colorSpace,
+                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                            provider: sp, decode: nil, shouldInterpolate: true, intent: .defaultIntent
+                        ) {
+                            let dstY0 = Int((Double(targetH - (yTop + rowCount)) * Double(labH) / Double(targetH)).rounded())
+                            let dstY1 = Int((Double(targetH - yTop) * Double(labH) / Double(targetH)).rounded())
+                            ctx.draw(stripCG, in: CGRect(x: 0, y: CGFloat(dstY0), width: CGFloat(labW), height: CGFloat(max(1, dstY1 - dstY0))))
+                        }
+                    } else {
+                        stripRawPtr.deallocate()
+                    }
+                } else if let outBytes = heapOutBytes {
+                    for r in 0..<rowCount {
+                        let srcRow = (validStart + r) * targetW
+                        let dstRow = (yTop + r) * targetW
+                        if isLinearInput {
+                            for x in 0..<targetW {
+                                let si = srcRow + x
+                                let invW = 1.0 / max(accW[si], 1e-5)
+                                let dp = (dstRow + x) * 4
+                                outBytes[dp] = linToSrgbHDR(accR[si] * invW)
+                                outBytes[dp + 1] = linToSrgbHDR(accG[si] * invW)
+                                outBytes[dp + 2] = linToSrgbHDR(accB[si] * invW)
+                                outBytes[dp + 3] = 255
+                            }
+                        } else {
+                            for x in 0..<targetW {
+                                let si = srcRow + x
+                                let invW = 1.0 / max(accW[si], 1e-5)
+                                let dp = (dstRow + x) * 4
+                                outBytes[dp] = linToSrgb(accR[si] * invW)
+                                outBytes[dp + 1] = linToSrgb(accG[si] * invW)
+                                outBytes[dp + 2] = linToSrgb(accB[si] * invW)
+                                outBytes[dp + 3] = 255
+                            }
+                        }
                     }
                 }
             }
             yTop += stripH
         }
 
-        // Zero-copy CGDataProvider takes ownership of `outRawPtr` and deallocates it when CGImage finishes!
-        guard let provider = CGDataProvider(
-            dataInfo: outRawPtr,
-            data: outRawPtr,
-            size: outByteCount,
-            releaseData: { info, _, _ in info?.deallocate() }
-        ) else {
-            outRawPtr.deallocate()
-            return (base, alignedCount)
+        // B4: Release aligned lazy CIImage graphs immediately before wrapping output CGImage & building Lab master
+        alignedTargets.removeAll()
+
+        let provider: CGDataProvider?
+        if mmapFD >= 0 {
+            if mmapWriteFailed {
+                _ = close(mmapFD)
+                return (base, makeLabUIImage(from: base), 1)
+            }
+            // Map clean read-only file-backed pages (evictable by iOS VM — NOT dirty Jetsam RAM!) and close fd
+            let mapped = mmap(nil, outByteCount, PROT_READ, MAP_SHARED, mmapFD, 0)
+            _ = close(mmapFD)
+            guard let mappedPtr = mapped, mappedPtr != MAP_FAILED else {
+                return (base, makeLabUIImage(from: base), 1)
+            }
+            provider = CGDataProvider(
+                dataInfo: nil,
+                data: mappedPtr,
+                size: outByteCount,
+                releaseData: { _, data, size in
+                    _ = munmap(UnsafeMutableRawPointer(mutating: data), size)
+                }
+            )
+            if provider == nil {
+                _ = munmap(mappedPtr, outByteCount)
+                return (base, makeLabUIImage(from: base), 1)
+            }
+        } else if let rawPtr = heapOutPtr {
+            provider = CGDataProvider(
+                dataInfo: rawPtr,
+                data: rawPtr,
+                size: outByteCount,
+                releaseData: { info, _, _ in info?.deallocate() }
+            )
+            if provider == nil {
+                rawPtr.deallocate()
+                return (base, makeLabUIImage(from: base), 1)
+            }
+        } else {
+            return (base, makeLabUIImage(from: base), 1)
         }
-        guard let cg = CGImage(
+
+        guard let dataProvider = provider,
+              let cg = CGImage(
                 width: targetW, height: targetH,
                 bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: targetW * 4,
                 space: colorSpace,
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
+                provider: dataProvider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
               ) else {
-            return (base, alignedCount)
+            return (base, makeLabUIImage(from: base), 1)
         }
+
+        // B4 + M5: Independent <=3072px ungraded Lab master (incremental `labCtx` on 48MP mmap; independent CGContext
+        // downscale on 12MP `>3072` so `lastCapturedFull` NEVER pins the full-res 12MP/48MP `cg` buffer in RAM!)
+        let labImage: UIImage
+        if let ctx = labCtx, let labCG = ctx.makeImage() {
+            labImage = UIImage(cgImage: labCG)
+        } else if max(targetW, targetH) <= 3072 {
+            labImage = UIImage(cgImage: cg)
+        } else {
+            labImage = makeDownscaledLabImage(from: cg, maxEdge: 3072) ?? UIImage(cgImage: cg)
+        }
+        labCtx = nil
 
         var mergedCI = CIImage(cgImage: cg)
         // Subtle crisp detail reconstruction without halo overshoot
@@ -1537,7 +2173,7 @@ final class ImagePipeline {
         sh.radius = upscaleFactor > 1.15 ? 1.3 : 1.0
         mergedCI = (sh.outputImage ?? mergedCI).cropped(to: targetRect)
 
-        return (mergedCI, alignedCount)
+        return (mergedCI, labImage, alignedCount)
     }
 
     // MARK: - Save to Photos Library (EXIF, Gainmap & Bulletproof DNG Support)
@@ -1634,42 +2270,94 @@ final class ImagePipeline {
             try? FileManager.default.removeItem(at: tempDngURL)
         }
 
-        // Only pair DNG as .alternatePhoto when original orientation was 1 AND DNG aspect/dimensions match the JPEG
-        // (prevents XPan/3:2/16:9/1:1 cropped or framed JPEGs from pairing with a mismatched full-frame 4:3 DNG!).
+        // M9: Pair DNG as .alternatePhoto ONLY when original capture and DNG orientations match AND oriented pixel
+        // dimensions match (within ±4px rounding tolerance, snapped exact before encoding; genuinely mismatched
+        // resolutions fail fast to dual-asset save without degrading JPEG resolution or risking assetsd rejection).
+        // For non-1 orientations (Portrait 6, Upside-Down 8, Landscape Right 3), re-orient the paired JPEG back to
+        // raw sensor layout via inverse(dngOrient) and write matching EXIF/TIFF orientation = dngOrient!
         let origOrient = (exif.rawProperties[kCGImagePropertyOrientation] as? Int) ?? 1
-        let dngMatchesJpeg: Bool = {
-            guard origOrient == 1,
+        let pairSpec: (orient: Int, dngW: Int, dngH: Int)? = {
+            guard canPairRaw,
                   let src = CGImageSourceCreateWithData(dng as CFData, nil),
                   let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
                   let dw = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
                   let dh = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
-                  dw > 0, dh > 0 else { return false }
+                  dw > 0, dh > 0 else { return nil }
             let dngOrient = (props[kCGImagePropertyOrientation] as? Int) ?? 1
-            guard dngOrient == 1 else { return false }
-            let jpgAspect = Double(cg.width) / Double(max(1, cg.height))
-            let dngAspect = dw / dh
-            return abs(jpgAspect - dngAspect) < 0.02
+            guard origOrient == dngOrient else { return nil }
+            let dngW = Int(dw.rounded())
+            let dngH = Int(dh.rounded())
+            let orientedDngW = (5...8).contains(dngOrient) ? dngH : dngW
+            let orientedDngH = (5...8).contains(dngOrient) ? dngW : dngH
+            // Require matching oriented dimensions (<=4px rounding tolerance) so PhotoKit assetsd receives exact parity!
+            guard abs(cg.width - orientedDngW) <= 4, abs(cg.height - orientedDngH) <= 4 else { return nil }
+            return (dngOrient, dngW, dngH)
         }()
-        if canPairRaw && dngMatchesJpeg {
-            do {
-                try dng.write(to: tempDngURL, options: .atomic)
-                try await PHPhotoLibrary.shared().performChanges {
-                    let req = PHAssetCreationRequest.forAsset()
-                    let jpgOpts = PHAssetResourceCreationOptions()
-                    jpgOpts.uniformTypeIdentifier = UTType.jpeg.identifier
-                    jpgOpts.originalFilename = "XPAN_\(fileStamp).jpg"
-                    req.addResource(with: .photo, data: jpegData, options: jpgOpts)
 
-                    let rawOpts = PHAssetResourceCreationOptions()
-                    rawOpts.uniformTypeIdentifier = "com.adobe.raw-image"
-                    rawOpts.originalFilename = "XPAN_\(fileStamp).dng"
-                    rawOpts.shouldMoveFile = true
-                    req.addResource(with: .alternatePhoto, fileURL: tempDngURL, options: rawOpts)
+        // M9: Explicit exhaustive EXIF 1..8 -> inverse CGImagePropertyOrientation mapping (no raw-value passthrough!)
+        func inverseExifOrientation(_ exifOrient: Int) -> CGImagePropertyOrientation {
+            switch exifOrient {
+            case 1: return .up            // Identity
+            case 2: return .upMirrored    // Flip horizontal (self-inverse)
+            case 3: return .down          // Rotate 180° (self-inverse)
+            case 4: return .downMirrored  // Flip vertical (self-inverse)
+            case 5: return .leftMirrored  // Transpose (self-inverse)
+            case 6: return .left          // Inverse of 90° CW (.right) is 90° CCW (.left)
+            case 7: return .rightMirrored // Transverse (self-inverse)
+            case 8: return .right         // Inverse of 90° CCW (.left) is 90° CW (.right)
+            default: return .up
+            }
+        }
+
+        if let spec = pairSpec {
+            let pairedJpegData: Data? = {
+                if spec.orient == 1 && cg.width == spec.dngW && cg.height == spec.dngH {
+                    return jpegData
                 }
-                return jpegData
-            } catch {
-                // Paired RAW+JPEG rejected by assetsd (e.g. dimension/metadata mismatch) -> fall back to separate JPEG + DNG assets.
-                try? FileManager.default.removeItem(at: tempDngURL)
+                let inv = inverseExifOrientation(spec.orient)
+                var unrotatedCI = normalizeOrigin(CIImage(cgImage: cg).oriented(inv))
+                let ext = unrotatedCI.extent
+                if Int(ext.width.rounded()) != spec.dngW || Int(ext.height.rounded()) != spec.dngH {
+                    let sx = CGFloat(spec.dngW) / max(1.0, ext.width)
+                    let sy = CGFloat(spec.dngH) / max(1.0, ext.height)
+                    unrotatedCI = unrotatedCI
+                        .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+                        .cropped(to: CGRect(x: 0, y: 0, width: spec.dngW, height: spec.dngH))
+                }
+                let targetRect = CGRect(x: 0, y: 0, width: spec.dngW, height: spec.dngH)
+                guard let unrotatedCG = ciContext.createCGImage(unrotatedCI, from: targetRect) else { return nil }
+                let pairedOut = NSMutableData()
+                guard let pDest = CGImageDestinationCreateWithData(pairedOut, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+                var pMeta = meta
+                pMeta[kCGImagePropertyOrientation] = spec.orient
+                var pTiff = (pMeta[kCGImagePropertyTIFFDictionary] as? [CFString: Any]) ?? [:]
+                pTiff[kCGImagePropertyTIFFOrientation] = spec.orient
+                pMeta[kCGImagePropertyTIFFDictionary] = pTiff
+                CGImageDestinationAddImage(pDest, unrotatedCG, pMeta as CFDictionary)
+                guard CGImageDestinationFinalize(pDest) else { return nil }
+                return pairedOut as Data
+            }()
+            if let pairedJpeg = pairedJpegData {
+                do {
+                    try dng.write(to: tempDngURL, options: .atomic)
+                    try await PHPhotoLibrary.shared().performChanges {
+                        let req = PHAssetCreationRequest.forAsset()
+                        let jpgOpts = PHAssetResourceCreationOptions()
+                        jpgOpts.uniformTypeIdentifier = UTType.jpeg.identifier
+                        jpgOpts.originalFilename = "XPAN_\(fileStamp).jpg"
+                        req.addResource(with: .photo, data: pairedJpeg, options: jpgOpts)
+
+                        let rawOpts = PHAssetResourceCreationOptions()
+                        rawOpts.uniformTypeIdentifier = "com.adobe.raw-image"
+                        rawOpts.originalFilename = "XPAN_\(fileStamp).dng"
+                        rawOpts.shouldMoveFile = true
+                        req.addResource(with: .alternatePhoto, fileURL: tempDngURL, options: rawOpts)
+                    }
+                    return jpegData
+                } catch {
+                    // Paired RAW+JPEG rejected by assetsd -> fall back cleanly to upright JPEG + standalone DNG assets.
+                    try? FileManager.default.removeItem(at: tempDngURL)
+                }
             }
         }
 
