@@ -176,7 +176,7 @@ struct GCamCameraView: View {
 
                 // 6. TOAST BANNER (never intercepts touches; clears status strip & sub-mode switcher)
                 if let msg = toastText {
-                    let hasSubModeBar = !camera.isCapturing && (activeMode == .hq || activeMode == .hqRaw || activeMode == .up || activeMode == .longExp)
+                    let hasSubModeBar = !camera.isCapturing && (activeMode == .hq || activeMode == .hqRaw || activeMode == .up)
                     VStack {
                         Text(msg)
                             .font(.system(size: 12.5, weight: .semibold))
@@ -572,7 +572,7 @@ struct GCamCameraView: View {
                     }
                 }
 
-                // Long Exposure duration pill (BULB/2s/4s/8s/15s/30s); all 6 sub-modes sit in the switcher bar below
+                // Long Exposure duration pill (BULB/2s/4s/8s/15s/30s); sub-mode submenu sits on the lens bar below
                 if activeMode == .longExp && !camera.isCapturing {
                     Button {
                         AudioHapticsEngine.shared.playFilterTick()
@@ -652,70 +652,7 @@ struct GCamCameraView: View {
                 .clipShape(Capsule())
                 .contentShape(Capsule())
             }
-
-            // Dedicated Sub-Mode Switcher for all 6 Ambilight Long Exposure modes (matching HQ switcher!)
-            if activeMode == .longExp && !camera.isCapturing {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(LongExposureMode.allCases) { leMode in
-                                longExpSubModePill(leMode) {
-                                    AudioHapticsEngine.shared.playFilterTick()
-                                    let prevDefault = settings.longExpMode.defaultDurationSec
-                                    settings.longExpMode = leMode
-                                    // L2: Preserve BULB (0) and any user-chosen custom duration when switching Long Exposure sub-modes;
-                                    // only auto-update duration when switching away from a timed mode's default!
-                                    if settings.longExpSeconds != 0 && settings.longExpSeconds == prevDefault {
-                                        settings.longExpSeconds = leMode.defaultDurationSec
-                                    }
-                                    withAnimation(.easeOut(duration: 0.2)) {
-                                        proxy.scrollTo(leMode, anchor: .center)
-                                    }
-                                    showToast("Long Exposure: \(leMode.fullTitle)")
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 3)
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onAppear {
-                        proxy.scrollTo(settings.longExpMode, anchor: .center)
-                    }
-                }
-                .background(Color.black.opacity(0.70))
-                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1).allowsHitTesting(false))
-                .clipShape(Capsule())
-                .contentShape(Capsule())
-                .padding(.horizontal, 12)
-            }
         }
-    }
-
-    private func longExpSubModePill(_ mode: LongExposureMode, action: @escaping () -> Void) -> some View {
-        let sel = (settings.longExpMode == mode)
-        return Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: mode.iconName)
-                    .font(.system(size: 9.5, weight: .bold))
-                Text(mode.label)
-                    .font(.system(size: 10.5, weight: .black))
-                Text(mode.shortDetail)
-                    .font(.system(size: 9, weight: .semibold))
-                    .opacity(sel ? 0.85 : 0.55)
-            }
-            .fixedSize(horizontal: true, vertical: true)
-            .foregroundColor(sel ? .black : .white.opacity(0.85))
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .background(sel ? XPanTheme.orange : Color.white.opacity(0.001))
-            .clipShape(Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(SubModePillButtonStyle())
-        .contentShape(Capsule())
-        .id(mode)
     }
 
     private func hqSubModePill(_ title: String, detail: String, mode: CaptureMode) -> some View {
@@ -979,47 +916,60 @@ struct GCamCameraView: View {
 
     private func bottomDock(w: CGFloat, botPad: CGFloat) -> some View {
         VStack(spacing: 0) {
-            // A. iPhone-Style Lens Bar + Floating Curved Semicircle Arc Zoom Wheel (Swipe Up -> Semicircle + Slide Along Arc!)
-            IPhoneZoomControlBar(
-                stops: camera.lensStops,
-                activeIndex: camera.activeLensIndex,
-                currentZoom: camera.currentZoom,
-                minZoom: camera.macroModeEnabled ? 0.5 : camera.minDisplayZoom,
-                maxZoom: camera.macroModeEnabled ? 3.0 : camera.maxDisplayZoom,
-                focalMM: camera.currentFocalMM,
-                physicalLensTag: camera.activePhysicalLensTag,
-                isFrontCamera: camera.isFrontCamera,
-                hasMacro: camera.hasUltraWideMacro,
-                macroEnabled: camera.macroModeEnabled,
-                expanded: $zoomDialExpanded,
-                onSelectStop: { idx in
-                    AudioHapticsEngine.shared.playFilterTick()
-                    camera.selectLens(index: idx)
-                    if idx < camera.lensStops.count {
-                        pinchBaseZoom = camera.lensStops[idx].displayZoom
+            // A. iPhone-Style Lens Bar + Floating Curved Semicircle Arc Zoom Wheel (plus Long Exp submenu beside flip camera!)
+            let showLongExpMenu = (activeMode == .longExp)
+            HStack(alignment: .bottom, spacing: 8) {
+                IPhoneZoomControlBar(
+                    stops: camera.lensStops,
+                    activeIndex: camera.activeLensIndex,
+                    currentZoom: camera.currentZoom,
+                    minZoom: camera.macroModeEnabled ? 0.5 : camera.minDisplayZoom,
+                    maxZoom: camera.macroModeEnabled ? 3.0 : camera.maxDisplayZoom,
+                    focalMM: camera.currentFocalMM,
+                    physicalLensTag: camera.activePhysicalLensTag,
+                    isFrontCamera: camera.isFrontCamera,
+                    hasMacro: camera.hasUltraWideMacro,
+                    macroEnabled: camera.macroModeEnabled,
+                    compactLayout: showLongExpMenu,
+                    expanded: $zoomDialExpanded,
+                    onSelectStop: { idx in
+                        AudioHapticsEngine.shared.playFilterTick()
+                        camera.selectLens(index: idx)
+                        if idx < camera.lensStops.count {
+                            pinchBaseZoom = camera.lensStops[idx].displayZoom
+                        }
+                        revealZoomHud()
+                    },
+                    onContinuousZoom: { z in
+                        camera.setContinuousZoom(z)
+                        pinchBaseZoom = z
+                        revealZoomHud()
+                        scheduleZoomDialCollapse()
+                    },
+                    onInteractionActive: {
+                        cancelZoomDialCollapse()
+                    },
+                    onInteractionEnded: {
+                        scheduleZoomDialCollapse()
+                    },
+                    onToggleMacro: {
+                        camera.toggleMacroMode()
+                        revealZoomHud()
+                    },
+                    onFlipCamera: {
+                        camera.toggleFrontBack()
                     }
-                    revealZoomHud()
-                },
-                onContinuousZoom: { z in
-                    camera.setContinuousZoom(z)
-                    pinchBaseZoom = z
-                    revealZoomHud()
-                    scheduleZoomDialCollapse()
-                },
-                onInteractionActive: {
-                    cancelZoomDialCollapse()
-                },
-                onInteractionEnded: {
-                    scheduleZoomDialCollapse()
-                },
-                onToggleMacro: {
-                    camera.toggleMacroMode()
-                    revealZoomHud()
-                },
-                onFlipCamera: {
-                    camera.toggleFrontBack()
+                )
+
+                if showLongExpMenu {
+                    longExpModeMenuButton
+                        .opacity(zoomDialExpanded ? 0.01 : (camera.isCapturing ? 0.45 : 1.0))
+                        .disabled(zoomDialExpanded || camera.isCapturing)
+                        .allowsHitTesting(!zoomDialExpanded && !camera.isCapturing)
                 }
-            )
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .bottom)
             .frame(height: 54, alignment: .bottom)
             .zIndex(15)
 
@@ -1172,6 +1122,56 @@ struct GCamCameraView: View {
 
     private var isStandardMode: Bool {
         activeMode == .normal || activeMode == .fast
+    }
+
+    /// Native pop-up submenu for all 6 Ambilight Long Exposure modes, placed right next to the flip camera button.
+    private var longExpModeMenuButton: some View {
+        Menu {
+            ForEach(LongExposureMode.allCases) { leMode in
+                Button {
+                    AudioHapticsEngine.shared.playFilterTick()
+                    let prevDefault = settings.longExpMode.defaultDurationSec
+                    settings.longExpMode = leMode
+                    // L2: Preserve BULB (0) and any user-chosen custom duration when switching Long Exposure sub-modes;
+                    // only auto-update duration when switching away from a timed mode's default!
+                    if settings.longExpSeconds != 0 && settings.longExpSeconds == prevDefault {
+                        settings.longExpSeconds = leMode.defaultDurationSec
+                    }
+                    showToast("Long Exposure: \(leMode.fullTitle)")
+                } label: {
+                    if settings.longExpMode == leMode {
+                        Label("\(leMode.fullTitle) · \(leMode.shortDetail)", systemImage: "checkmark")
+                    } else {
+                        Label("\(leMode.fullTitle) · \(leMode.shortDetail)", systemImage: leMode.iconName)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: settings.longExpMode.iconName)
+                    .font(.system(size: 11, weight: .bold))
+                Text(settings.longExpMode.label)
+                    .font(.system(size: 11, weight: .black))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .opacity(0.85)
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 11)
+            .frame(height: 42)
+            .background(
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [XPanTheme.orange, Color(red: 0.89, green: 0.36, blue: 0.05)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+            )
+            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1).allowsHitTesting(false))
+            .contentShape(Capsule())
+        }
     }
 
     private var shutterOrbButton: some View {
@@ -2410,6 +2410,7 @@ struct IPhoneZoomControlBar: View {
     let isFrontCamera: Bool
     let hasMacro: Bool
     let macroEnabled: Bool
+    var compactLayout: Bool = false
     @Binding var expanded: Bool
 
     let onSelectStop: (Int) -> Void
@@ -2426,7 +2427,7 @@ struct IPhoneZoomControlBar: View {
     var body: some View {
         compactLensPills
             .opacity(expanded ? 0.01 : 1.0)
-            .frame(maxWidth: .infinity, alignment: .bottom)
+            .frame(maxWidth: compactLayout ? nil : .infinity, alignment: .bottom)
             .contentShape(Rectangle())
             // highPriorityGesture with minimumDistance: 10 + global space lets normal taps hit child Buttons
             // while ANY swipe up or horizontal drag starting on a lens button immediately opens & scrubs the semicircle arc!
@@ -2509,14 +2510,18 @@ struct IPhoneZoomControlBar: View {
             }
             .buttonStyle(.plain)
 
-            HStack(spacing: 8) {
+            let btnSize: CGFloat = compactLayout ? 32 : 34
+            let activeBtnWidth: CGFloat = compactLayout ? 38 : 42
+            let pillSpacing: CGFloat = compactLayout ? 5.5 : 8
+            let pillHPad: CGFloat = compactLayout ? 8 : 10
+            HStack(spacing: pillSpacing) {
                 // Manual Macro Toggle Button (no unwanted auto-macro!)
                 if hasMacro && !isFrontCamera {
                     Button(action: onToggleMacro) {
                         Image(systemName: "camera.macro")
-                            .font(.system(size: 13.5, weight: .bold))
+                            .font(.system(size: compactLayout ? 12.5 : 13.5, weight: .bold))
                             .foregroundColor(macroEnabled ? .black : .white.opacity(0.85))
-                            .frame(width: 34, height: 34)
+                            .frame(width: btnSize, height: btnSize)
                             .background(macroEnabled ? XPanTheme.amber : Color(white: 0.14).opacity(0.92))
                             .clipShape(Circle())
                             .overlay(Circle().stroke(macroEnabled ? XPanTheme.amber : Color.white.opacity(0.16), lineWidth: 1.2))
@@ -2526,13 +2531,14 @@ struct IPhoneZoomControlBar: View {
                 // Optical Lens Stops (.5, 1x, 2, 5/3)
                 ForEach(Array(stops.enumerated()), id: \.element.id) { idx, stop in
                     let active = (idx == activeIndex && !isFrontCamera && !macroEnabled)
+                    let stopFont: CGFloat = active ? (compactLayout ? 11.5 : 12.0) : (compactLayout ? 10.5 : 11.0)
                     Button {
                         onSelectStop(idx)
                     } label: {
                         Text(active ? "\(stop.label)×" : stop.label)
-                            .font(.system(size: active ? 12 : 11, weight: .bold))
+                            .font(.system(size: stopFont, weight: .bold))
                             .foregroundColor(active ? XPanTheme.amber : .white.opacity(0.86))
-                            .frame(width: active ? 42 : 34, height: 34)
+                            .frame(width: active ? activeBtnWidth : btnSize, height: btnSize)
                             .background(Color(white: 0.14).opacity(0.92))
                             .clipShape(Circle())
                             .overlay(Circle().stroke(active ? XPanTheme.orange : Color.white.opacity(0.16), lineWidth: active ? 1.6 : 1))
@@ -2542,15 +2548,15 @@ struct IPhoneZoomControlBar: View {
                 // Flip Front/Back Camera
                 Button(action: onFlipCamera) {
                     Image(systemName: "arrow.triangle.2.circlepath.camera.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: compactLayout ? 12 : 13, weight: .semibold))
                         .foregroundColor(isFrontCamera ? XPanTheme.orange : .white.opacity(0.85))
-                        .frame(width: 34, height: 34)
+                        .frame(width: btnSize, height: btnSize)
                         .background(Color(white: 0.14).opacity(0.92))
                         .clipShape(Circle())
                         .overlay(Circle().stroke(isFrontCamera ? XPanTheme.orange : Color.white.opacity(0.16), lineWidth: 1))
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, pillHPad)
             .padding(.vertical, 5)
             .background(Color.black.opacity(0.55))
             .clipShape(Capsule())
