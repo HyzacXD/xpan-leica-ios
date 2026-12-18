@@ -20,12 +20,21 @@
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "1.7.0",
-      "versionDate": "2026-12-18T14:47:10Z",
-      "versionDescription": "What's New in v1.7.0 (Build 12)\n\n1. Reliable Long Exposure Mode Switching\n• Full-capsule tap targets: Fixed hit-testing on all 6 Long Exposure sub-mode pills (NEON, SILKY, LIGHT, STARS, CROWD, SKY) and HQ pills so every unselected pill responds reliably across its full capsule area with auto-centering on selection.\n• Non-blocking toast banners: Toast overlays now pass touches through and sit below active sub-mode switchers so rapid mode taps are never blocked.\n\n2. Centered Bottom Mode Bar & Locked HQ Label\n• Locked HQ tab title: Selecting HQ RAW or ULTRA PIXEL in the top sub-mode switcher now keeps the bottom tab fixed as HQ.\n• Non-scrollable centered layout: Replaced the horizontal bottom mode scroll bar with a clean, centered 6-tab bar (XPAN, PHOTO, HQ, NIGHT, LONG EXP, MORE ▾) that fits across iPhone widths.\n\n3. Cleaner Filter Library Copy\n• Brief photography descriptions: Replaced verbose technical pipeline strings across all 251 filters with short, natural 2–4 word descriptions, cleaner badges (LOOK, HDR), and streamlined section headers.\n• Processing & pipeline reference: Added PROCESSING_AND_PIPELINES.md documenting all capture modes, Leica Authentic/Vibrant ordering, and filter pipeline routing.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.7.0/XPan-Leica-iOS-1.7.0.ipa",
-      "size": 32679414,
+      "version": "1.7.1-beta1",
+      "versionDate": "2026-12-18T14:58:05Z",
+      "versionDescription": "What's New in v1.7.1-beta1 (Build 13)\n\n1. Native Long Exposure Mode Submenu\n• Collapsed into a pop-up menu: Replaced the top horizontal Long Exposure scroll bar with a native iOS pop-up Menu listing all 6 Ambilight Long Exposure modes (Neon Trails, Silky Water, Light Painting, Star Trails, Moving Crowd, Starry Sky) for instant, reliable 1-tap selection.\n• Centered lens-bar layout: In Long Exposure mode, the zoom stops, macro/UW, and flip camera shift neatly left with the Long Exposure mode pill placed directly to the right of the flip camera button so the full row stays centered.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.7.1-beta1/XPan-Leica-iOS-1.7.1-beta1.ipa",
+      "size": 32574276,
       "versions": [
+        {
+          "version": "1.7.1-beta1",
+          "date": "2026-12-18T14:58:05Z",
+          "localizedDescription": "What's New in v1.7.1-beta1 (Build 13)\n\n1. Native Long Exposure Mode Submenu\n• Collapsed into a pop-up menu: Replaced the top horizontal Long Exposure scroll bar with a native iOS pop-up Menu listing all 6 Ambilight Long Exposure modes (Neon Trails, Silky Water, Light Painting, Star Trails, Moving Crowd, Starry Sky) for instant, reliable 1-tap selection.\n• Centered lens-bar layout: In Long Exposure mode, the zoom stops, macro/UW, and flip camera shift neatly left with the Long Exposure mode pill placed directly to the right of the flip camera button so the full row stays centered.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.7.1-beta1/XPan-Leica-iOS-1.7.1-beta1.ipa",
+          "size": 32574276,
+          "minOSVersion": "17.0",
+          "buildVersion": "13"
+        },
         {
           "version": "1.7.0",
           "date": "2026-12-18T14:47:10Z",
@@ -121,6 +130,16 @@
   ],
   "news": [
     {
+      "title": "XPan Leica iOS v1.7.1-beta1 (Build 13)",
+      "identifier": "xpan-leica-release-v1.7.1-beta1",
+      "caption": "Native Long Exposure Mode Submenu",
+      "tintColor": "#E30613",
+      "date": "2026-12-18T14:58:05Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.7.1-beta1",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "XPan Leica iOS v1.7.0 (Build 12)",
       "identifier": "xpan-leica-release-v1.7.0",
       "caption": "Reliable Long Exposure Mode Switching • Centered Bottom Mode Bar & Locked HQ Label • Cleaner Filter Library Copy",
@@ -128,7 +147,7 @@
       "date": "2026-12-18T14:47:10Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.7.0",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "XPan Leica iOS v1.6.1 (Build 11)",
@@ -157,16 +176,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-14T15:32:02Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.3",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "XPan Leica iOS v1.5.2 (Build 8)",
-      "identifier": "xpan-leica-release-v1.5.2",
-      "caption": "Fixed Process Zero Photos Save Error (PHPhotosErrorDomain 3300/3000) • Asynchronous Background Photo Processing Queue & Hold-to-Burst",
-      "tintColor": "#E30613",
-      "date": "2026-12-14T15:08:30Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.2",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
