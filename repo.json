@@ -20,12 +20,21 @@
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "1.6.1",
-      "versionDate": "2026-12-16T13:47:24Z",
-      "versionDescription": "What's New in v1.6.1 (Build 11)\n\nNight Mode quality & instant shutter recovery\n• No more lingering slow shutter: hardware frame-duration clamps and custom exposure now deterministically reset on completion, mode switches, lens swaps, early taps, and backgrounding (stop()).\n• Stronger low-light detail & memory efficiency: shared-gain alignment proxies, exposure-matched handheld highlight anchor rescue, per-band flicker refinement, and file-backed mmap Float32 accumulator planes eliminate Jetsam spikes while preserving full dynamic range.\n\nAutomatic landscape & portrait orientation switching\n• Gravity-driven capture orientation: horizontal, portrait, and upside-down shots automatically save right-side-up even with Portrait Lock enabled, with gravity-aligned spirit level HUD and true orientation-matched paired RAW+JPEG saving across all orientations.\n\nFull long-edge XPan 65:24 framing\n• Rotated 90° panoramic framing: XPan now uses the full long edge of the sensor (4032×1488 landscape / 1488×4032 portrait) instead of cropping the short side, with matching WYSIWYG viewfinder framing and tap-to-focus mapping.\n\nTrue initial-burst & aligned HQ / HQ RAW / Ultra Pixel merge\n• Pipelined shutter-click burst: HQ, HQ RAW, and 48MP Ultra Pixel now fire a tight initial burst anchored on Frame 0 instead of staggered captures, with unclamped homography verification, float32 linear RAW strip fusion, tighter anti-ghosting Tukey thresholds, and file-backed mmap 48MP output.\n• Unified Lab & Gallery master: both Photo Lab and Gallery now derive from the exact same merged master (ungraded in Photo Lab, graded/framed in Gallery).\n\nLong Exposure switcher & cleaner camera chrome\n• 6-mode Long Exposure pill bar: removed Long Exposure, High Quality, HQ RAW, and Ultra Pixel clutter from the More menu and added an inline 6-mode Ambilight switcher directly above the mode bar (preserving custom/BULB durations).\n• Cleaner labels & top-bar ratios: renamed PHOTO 4:3 → PHOTO and XPAN 65:24 → XPAN, excluded XPan from the top-bar aspect ratio menu, and hid the aspect ratio button in XPan mode.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.6.1/XPan-Leica-iOS-1.6.1.ipa",
-      "size": 32479086,
+      "version": "1.7.0",
+      "versionDate": "2026-12-18T14:47:10Z",
+      "versionDescription": "What's New in v1.7.0 (Build 12)\n\n1. Reliable Long Exposure Mode Switching\n• Full-capsule tap targets: Fixed hit-testing on all 6 Long Exposure sub-mode pills (NEON, SILKY, LIGHT, STARS, CROWD, SKY) and HQ pills so every unselected pill responds reliably across its full capsule area with auto-centering on selection.\n• Non-blocking toast banners: Toast overlays now pass touches through and sit below active sub-mode switchers so rapid mode taps are never blocked.\n\n2. Centered Bottom Mode Bar & Locked HQ Label\n• Locked HQ tab title: Selecting HQ RAW or ULTRA PIXEL in the top sub-mode switcher now keeps the bottom tab fixed as HQ.\n• Non-scrollable centered layout: Replaced the horizontal bottom mode scroll bar with a clean, centered 6-tab bar (XPAN, PHOTO, HQ, NIGHT, LONG EXP, MORE ▾) that fits across iPhone widths.\n\n3. Cleaner Filter Library Copy\n• Brief photography descriptions: Replaced verbose technical pipeline strings across all 251 filters with short, natural 2–4 word descriptions, cleaner badges (LOOK, HDR), and streamlined section headers.\n• Processing & pipeline reference: Added PROCESSING_AND_PIPELINES.md documenting all capture modes, Leica Authentic/Vibrant ordering, and filter pipeline routing.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.7.0/XPan-Leica-iOS-1.7.0.ipa",
+      "size": 32679414,
       "versions": [
+        {
+          "version": "1.7.0",
+          "date": "2026-12-18T14:47:10Z",
+          "localizedDescription": "What's New in v1.7.0 (Build 12)\n\n1. Reliable Long Exposure Mode Switching\n• Full-capsule tap targets: Fixed hit-testing on all 6 Long Exposure sub-mode pills (NEON, SILKY, LIGHT, STARS, CROWD, SKY) and HQ pills so every unselected pill responds reliably across its full capsule area with auto-centering on selection.\n• Non-blocking toast banners: Toast overlays now pass touches through and sit below active sub-mode switchers so rapid mode taps are never blocked.\n\n2. Centered Bottom Mode Bar & Locked HQ Label\n• Locked HQ tab title: Selecting HQ RAW or ULTRA PIXEL in the top sub-mode switcher now keeps the bottom tab fixed as HQ.\n• Non-scrollable centered layout: Replaced the horizontal bottom mode scroll bar with a clean, centered 6-tab bar (XPAN, PHOTO, HQ, NIGHT, LONG EXP, MORE ▾) that fits across iPhone widths.\n\n3. Cleaner Filter Library Copy\n• Brief photography descriptions: Replaced verbose technical pipeline strings across all 251 filters with short, natural 2–4 word descriptions, cleaner badges (LOOK, HDR), and streamlined section headers.\n• Processing & pipeline reference: Added PROCESSING_AND_PIPELINES.md documenting all capture modes, Leica Authentic/Vibrant ordering, and filter pipeline routing.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.7.0/XPan-Leica-iOS-1.7.0.ipa",
+          "size": 32679414,
+          "minOSVersion": "17.0",
+          "buildVersion": "12"
+        },
         {
           "version": "1.6.1",
           "date": "2026-12-16T13:47:24Z",
@@ -112,6 +121,16 @@
   ],
   "news": [
     {
+      "title": "XPan Leica iOS v1.7.0 (Build 12)",
+      "identifier": "xpan-leica-release-v1.7.0",
+      "caption": "Reliable Long Exposure Mode Switching • Centered Bottom Mode Bar & Locked HQ Label • Cleaner Filter Library Copy",
+      "tintColor": "#E30613",
+      "date": "2026-12-18T14:47:10Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.7.0",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "XPan Leica iOS v1.6.1 (Build 11)",
       "identifier": "xpan-leica-release-v1.6.1",
       "caption": "Night Mode quality & instant shutter recovery • Automatic landscape & portrait orientation switching • Full long-edge XPan 65:24 framing • True initial-burst & aligned HQ / HQ RAW / Ultra Pixel merge • Long Exposure swi…",
@@ -119,7 +138,7 @@
       "date": "2026-12-16T13:47:24Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.6.1",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "XPan Leica iOS v1.6.0 (Build 10)",
@@ -148,16 +167,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-14T15:08:30Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.2",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "XPan Leica iOS v1.5.1 (Build 7)",
-      "identifier": "xpan-leica-release-v1.5.1",
-      "caption": "Fixed Process Zero Instant Crash • True DSLR Fixed-Exposure Authentic Lighting (LIGHT) • Major Night Mode Stacking Upgrade",
-      "tintColor": "#E30613",
-      "date": "2026-12-14T14:40:35Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.1",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
