@@ -74,7 +74,7 @@ struct GCamCameraView: View {
             let botPad = max(geo.safeAreaInsets.bottom, windowBot, 10)
             // Keep bottomDockH constant so the viewfinder never jumps when the semicircle zoom wheel opens!
             let bottomDockH: CGFloat = 54 + 88 + 44 + 14 + botPad
-            let stageTop = topPad + 50
+            let stageTop = topPad + 52
             let stageH = max(180, h - stageTop - bottomDockH)
 
             ZStack {
@@ -89,6 +89,7 @@ struct GCamCameraView: View {
                     // 2. VIEWFINDER STAGE
                     ZStack {
                         viewfinderStage(availW: w, availH: stageH)
+                            .zIndex(0)
 
                         // Status Badge Strip overlaid at top of viewfinder stage
                         VStack {
@@ -96,6 +97,7 @@ struct GCamCameraView: View {
                                 .padding(.top, 8)
                             Spacer()
                         }
+                        .zIndex(10)
                     }
                     .frame(width: w, height: stageH)
 
@@ -172,8 +174,9 @@ struct GCamCameraView: View {
                         .zIndex(35)
                 }
 
-                // 6. TOAST BANNER
+                // 6. TOAST BANNER (never intercepts touches; clears status strip & sub-mode switcher)
                 if let msg = toastText {
+                    let hasSubModeBar = !camera.isCapturing && (activeMode == .hq || activeMode == .hqRaw || activeMode == .up || activeMode == .longExp)
                     VStack {
                         Text(msg)
                             .font(.system(size: 12.5, weight: .semibold))
@@ -183,9 +186,10 @@ struct GCamCameraView: View {
                             .background(Color(white: 0.14).opacity(0.94))
                             .overlay(Capsule().stroke(XPanTheme.orange.opacity(0.5), lineWidth: 1))
                             .clipShape(Capsule())
-                            .padding(.top, topPad + 58)
+                            .padding(.top, topPad + (hasSubModeBar ? 140 : 94))
                         Spacer()
                     }
+                    .allowsHitTesting(false)
                     .transition(.opacity)
                     .zIndex(40)
                 }
@@ -644,41 +648,54 @@ struct GCamCameraView: View {
                 }
                 .padding(3)
                 .background(Color.black.opacity(0.70))
-                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1).allowsHitTesting(false))
                 .clipShape(Capsule())
+                .contentShape(Capsule())
             }
 
             // Dedicated Sub-Mode Switcher for all 6 Ambilight Long Exposure modes (matching HQ switcher!)
             if activeMode == .longExp && !camera.isCapturing {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(LongExposureMode.allCases) { leMode in
-                            longExpSubModePill(leMode)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(LongExposureMode.allCases) { leMode in
+                                longExpSubModePill(leMode) {
+                                    AudioHapticsEngine.shared.playFilterTick()
+                                    let prevDefault = settings.longExpMode.defaultDurationSec
+                                    settings.longExpMode = leMode
+                                    // L2: Preserve BULB (0) and any user-chosen custom duration when switching Long Exposure sub-modes;
+                                    // only auto-update duration when switching away from a timed mode's default!
+                                    if settings.longExpSeconds != 0 && settings.longExpSeconds == prevDefault {
+                                        settings.longExpSeconds = leMode.defaultDurationSec
+                                    }
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        proxy.scrollTo(leMode, anchor: .center)
+                                    }
+                                    showToast("Long Exposure: \(leMode.fullTitle)")
+                                }
+                            }
                         }
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
                     }
-                    .padding(3)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onAppear {
+                        proxy.scrollTo(settings.longExpMode, anchor: .center)
+                    }
                 }
                 .background(Color.black.opacity(0.70))
-                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1).allowsHitTesting(false))
                 .clipShape(Capsule())
+                .contentShape(Capsule())
                 .padding(.horizontal, 12)
             }
         }
     }
 
-    private func longExpSubModePill(_ mode: LongExposureMode) -> some View {
+    private func longExpSubModePill(_ mode: LongExposureMode, action: @escaping () -> Void) -> some View {
         let sel = (settings.longExpMode == mode)
-        return Button {
-            AudioHapticsEngine.shared.playFilterTick()
-            let prevDefault = settings.longExpMode.defaultDurationSec
-            settings.longExpMode = mode
-            // L2: Preserve BULB (0) and any user-chosen custom duration when switching Long Exposure sub-modes;
-            // only auto-update duration when switching away from a timed mode's default!
-            if settings.longExpSeconds != 0 && settings.longExpSeconds == prevDefault {
-                settings.longExpSeconds = mode.defaultDurationSec
-            }
-            showToast("Long Exposure: \(mode.fullTitle)")
-        } label: {
+        return Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: mode.iconName)
                     .font(.system(size: 9.5, weight: .bold))
@@ -688,13 +705,17 @@ struct GCamCameraView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .opacity(sel ? 0.85 : 0.55)
             }
+            .fixedSize(horizontal: true, vertical: true)
             .foregroundColor(sel ? .black : .white.opacity(0.85))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(sel ? XPanTheme.orange : Color.clear)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(sel ? XPanTheme.orange : Color.white.opacity(0.001))
             .clipShape(Capsule())
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SubModePillButtonStyle())
+        .contentShape(Capsule())
+        .id(mode)
     }
 
     private func hqSubModePill(_ title: String, detail: String, mode: CaptureMode) -> some View {
@@ -710,13 +731,16 @@ struct GCamCameraView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .opacity(sel ? 0.85 : 0.55)
             }
+            .fixedSize(horizontal: true, vertical: true)
             .foregroundColor(sel ? .black : .white.opacity(0.85))
             .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(sel ? XPanTheme.orange : Color.clear)
+            .padding(.vertical, 6.5)
+            .background(sel ? XPanTheme.orange : Color.white.opacity(0.001))
             .clipShape(Capsule())
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SubModePillButtonStyle())
+        .contentShape(Capsule())
     }
 
     // MARK: - 3. Viewfinder Stage (3:4 Portrait or 65:24 XPAN Strip + Overlays)
@@ -1107,40 +1131,40 @@ struct GCamCameraView: View {
             }
             .frame(height: 88)
 
-            // C. Bottom 6-Tab GCam Mode Strip
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    modeTabButton("XPAN", active: settings.body == .xpan && isStandardMode) {
-                        selectGCamTab(body: .xpan, mode: .normal)
-                    }
-                    modeTabButton("PHOTO", active: !settings.body.isXPan && isStandardMode) {
-                        let targetPhotoBody = settings.body.isXPan ? settings.lastPhotoBody : settings.body
-                        selectGCamTab(body: targetPhotoBody, mode: .normal)
-                    }
-                    modeTabButton(hqTabTitle, active: activeMode == .hq || activeMode == .hqRaw || activeMode == .up) {
-                        if activeMode == .hq || activeMode == .hqRaw || activeMode == .up {
-                            // Keep currently chosen HQ variant or return to normal on second tap
-                            selectGCamTab(body: settings.body, mode: activeMode)
-                        } else {
-                            selectGCamTab(body: settings.body, mode: .hq)
-                        }
-                    }
-                    modeTabButton("NIGHT", active: activeMode == .night) {
-                        selectGCamTab(body: settings.body, mode: .night)
-                    }
-                    modeTabButton("LONG EXP", active: activeMode == .longExp) {
-                        selectGCamTab(body: settings.body, mode: .longExp)
-                    }
-                    modeTabButton("MORE ▾", active: showMoreSheet || activeMode == .doubleExp || activeMode == .fast) {
-                        AudioHapticsEngine.shared.playFilterTick()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                            closeOtherSheets(except: .more)
-                            showMoreSheet.toggle()
-                        }
+            // C. Bottom 6-Tab GCam Mode Strip (fixed, centered — non-scrollable)
+            let compactTabs = w < 390
+            HStack(spacing: compactTabs ? 2 : 3) {
+                modeTabButton("XPAN", active: settings.body == .xpan && isStandardMode, compact: compactTabs) {
+                    selectGCamTab(body: .xpan, mode: .normal)
+                }
+                modeTabButton("PHOTO", active: !settings.body.isXPan && isStandardMode, compact: compactTabs) {
+                    let targetPhotoBody = settings.body.isXPan ? settings.lastPhotoBody : settings.body
+                    selectGCamTab(body: targetPhotoBody, mode: .normal)
+                }
+                modeTabButton("HQ", active: activeMode == .hq || activeMode == .hqRaw || activeMode == .up, compact: compactTabs) {
+                    if activeMode == .hq || activeMode == .hqRaw || activeMode == .up {
+                        // Return to normal on second tap
+                        selectGCamTab(body: settings.body, mode: activeMode)
+                    } else {
+                        selectGCamTab(body: settings.body, mode: .hq)
                     }
                 }
-                .padding(.horizontal, 12)
+                modeTabButton("NIGHT", active: activeMode == .night, compact: compactTabs) {
+                    selectGCamTab(body: settings.body, mode: .night)
+                }
+                modeTabButton("LONG EXP", active: activeMode == .longExp, compact: compactTabs) {
+                    selectGCamTab(body: settings.body, mode: .longExp)
+                }
+                modeTabButton("MORE ▾", active: showMoreSheet || activeMode == .doubleExp || activeMode == .fast, compact: compactTabs) {
+                    AudioHapticsEngine.shared.playFilterTick()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        closeOtherSheets(except: .more)
+                        showMoreSheet.toggle()
+                    }
+                }
             }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .center)
             .frame(height: 44)
             .padding(.bottom, botPad + 4)
         }
@@ -1148,14 +1172,6 @@ struct GCamCameraView: View {
 
     private var isStandardMode: Bool {
         activeMode == .normal || activeMode == .fast
-    }
-
-    private var hqTabTitle: String {
-        switch activeMode {
-        case .hqRaw: return "HQ RAW"
-        case .up: return "ULTRA PIXEL"
-        default: return "HQ"
-        }
     }
 
     private var shutterOrbButton: some View {
@@ -1236,19 +1252,28 @@ struct GCamCameraView: View {
         )
     }
 
-    private func modeTabButton(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func modeTabButton(_ label: String, active: Bool, compact: Bool = false, action: @escaping () -> Void) -> some View {
+        let fontSize: CGFloat = compact ? 10.5 : 11.0
+        let hPad: CGFloat = compact ? 7.5 : 9.0
+        return Button(action: action) {
             Text(label)
-                .font(.system(size: 11.5, weight: active ? .bold : .medium))
+                .font(.system(size: fontSize, weight: active ? .bold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .foregroundColor(active ? .white : Color.white.opacity(0.66))
-                .padding(.horizontal, 13)
+                .padding(.horizontal, hPad)
                 .padding(.vertical, 8)
-                .background(active ? Color(red: 0.157, green: 0.157, blue: 0.180) : Color.clear)
+                .background(active ? Color(red: 0.157, green: 0.157, blue: 0.180) : Color.white.opacity(0.001))
                 .overlay(
-                    Capsule().stroke(active ? Color.white.opacity(0.40) : Color.clear, lineWidth: 1.1)
+                    Capsule()
+                        .stroke(active ? Color.white.opacity(0.40) : Color.clear, lineWidth: 1.1)
+                        .allowsHitTesting(false)
                 )
                 .clipShape(Capsule())
+                .contentShape(Capsule())
         }
+        .buttonStyle(SubModePillButtonStyle())
+        .contentShape(Capsule())
     }
 
     // MARK: - 5. Compact Top-5 Quick Filter & 2D Palette Sheet (Full 251-Look Browser in Library Submenu!)
@@ -1283,9 +1308,10 @@ struct GCamCameraView: View {
                                 .clipShape(Capsule())
                         }
                     }
-                    Text("Top 5 Quick Strip · Tap Library for all \(catalog.all().count) looks")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(.white.opacity(0.48))
+                    Text(FilterLibrarySheet.subtitle(for: activeEntry))
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.55))
+                        .lineLimit(1)
                 }
                 Spacer()
 
@@ -1973,23 +1999,7 @@ struct GCamCameraView: View {
     }
 
     private func filterSubtitle(_ e: FilterEntry) -> String {
-        if e.isLunaAi {
-            switch e.aiMode {
-            case LeicaApkEngine.modeM3Monopan:
-                return "leica.apk M3 Monopan · FilmInput + m9_distill + Madrid"
-            case LeicaApkEngine.modeM9Vibrant:
-                return "leica.apk M9 Vibrant · MPSGraph Neural + B43Tone + Madrid"
-            default:
-                return "leica.apk M9 Legendary · FilmInput + m9_distill + B43 + Madrid"
-            }
-        }
-        if e.customURL != nil { return "Custom .cube 3D LUT" }
-        if e.savedPreset != nil { return "Saved Custom Preset" }
-        var tags: [String] = [e.cat]
-        if e.defaultHalo > 0.01 { tags.append("Halation") }
-        if e.defaultGrain > 0.01 { tags.append("Grain") }
-        if e.defaultVignette > 0.01 { tags.append("Vignette") }
-        return tags.joined(separator: " · ")
+        FilterLibrarySheet.subtitle(for: e)
     }
 
     private func showToast(_ text: String) {
@@ -1997,6 +2007,16 @@ struct GCamCameraView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.1) {
             withAnimation { if toastText == text { toastText = nil } }
         }
+    }
+}
+
+// MARK: - Full-Capsule Hit-Testable Pill Button Style
+
+private struct SubModePillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1.0)
+            .contentShape(Capsule())
     }
 }
 

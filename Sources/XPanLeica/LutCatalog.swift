@@ -38,12 +38,12 @@ enum FilterCollection: String, CaseIterable, Identifiable {
 
     var tagline: String {
         switch self {
-        case .leicaSignature: return "M9 Neural, M3 Mono & Iconic M"
-        case .filmAndCameras: return "Hasselblad, Portra, Fuji, GR & XPan"
-        case .cinemaPortrait: return "Cinema Grades, Portrait & Light"
-        case .scenesEveryday: return "AI Scene LUTs & Everyday Tones"
-        case .logPro:         return "Log Profiles & Technical LUTs"
-        case .customRecipes:  return "Imported .cube & Saved Recipes"
+        case .leicaSignature: return "M9, M3 & iconic Leica"
+        case .filmAndCameras: return "Film stocks & camera looks"
+        case .cinemaPortrait: return "Cinema, portrait & light"
+        case .scenesEveryday: return "Scenes & everyday tones"
+        case .logPro:         return "Log & tonal presets"
+        case .customRecipes:  return "Custom LUTs & recipes"
         }
     }
 
@@ -218,18 +218,18 @@ final class LutCatalog: ObservableObject {
 
     static func sectionHeaderTitle(for cat: String) -> String {
         switch cat {
-        case "Leica Neural": return "LEICA NEURAL · M9 / M3 ENGINE"
-        case "Leica": return "LEICA SIGNATURE & LEGENDARY M"
-        case "Camera Looks": return "CAMERA LOOKS (HASSELBLAD · PORTRA · FUJI · GR)"
-        case "XPan & Film": return "XPAN & ANALOG HALATION"
-        case "Film": return "CLASSIC FILM STOCKS"
-        case "Cinematic": return "CINEMATIC & VIDEO GRADES"
-        case "Portrait": return "PORTRAIT & STUDIO"
-        case "Standard": return "STANDARD & EVERYDAY"
-        case "Lighting": return "STUDIO LIGHTING"
-        case "AI Scenes": return "AI SCENE LUTS"
-        case "Log / Pro": return "LOG / PRO CALIBRATION"
-        case "Custom": return "CUSTOM .CUBE & SAVED PRESETS"
+        case "Leica Neural": return "LEICA NEURAL"
+        case "Leica": return "LEICA SIGNATURE"
+        case "Camera Looks": return "CAMERA LOOKS"
+        case "XPan & Film": return "XPAN & FILM"
+        case "Film": return "FILM STOCKS"
+        case "Cinematic": return "CINEMATIC"
+        case "Portrait": return "PORTRAIT"
+        case "Standard": return "EVERYDAY"
+        case "Lighting": return "LIGHTING"
+        case "AI Scenes": return "SCENES"
+        case "Log / Pro": return "LOG & PRO"
+        case "Custom": return "CUSTOM"
         default: return cat.uppercased()
         }
     }

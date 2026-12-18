@@ -26,7 +26,7 @@ struct FilterLibrarySheet: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(.white.opacity(0.45))
-                            TextField("Search 251 looks (M9, M3, Kodak, Fuji, GR III...)", text: $searchQuery)
+                            TextField("Search looks...", text: $searchQuery)
                                 .font(.system(size: 13.5))
                                 .foregroundColor(.white)
                                 .autocorrectionDisabled()
@@ -110,7 +110,7 @@ struct FilterLibrarySheet: View {
         let pinned = catalog.top5Entries(for: settings.pinnedFavorites)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("TOP 5 QUICK BAR", systemImage: "star.fill")
+                Label("QUICK BAR", systemImage: "star.fill")
                     .font(.system(size: 11, weight: .black))
                     .tracking(1.3)
                     .foregroundColor(XPanTheme.amber)
@@ -121,7 +121,7 @@ struct FilterLibrarySheet: View {
             }
 
             if pinned.isEmpty {
-                Text("Tap ★ on any look below to pin up to 5 favorites to the main camera quick strip.")
+                Text("Tap ★ on any look to pin it here.")
                     .font(.system(size: 12))
                     .foregroundColor(.white.opacity(0.5))
                     .padding(12)
@@ -189,7 +189,7 @@ struct FilterLibrarySheet: View {
                     .tracking(1.3)
                     .foregroundColor(.white.opacity(0.55))
                 Spacer()
-                Text("\(catalog.all().count) total looks")
+                Text("\(catalog.all().count) looks")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(.white.opacity(0.4))
             }
@@ -340,8 +340,9 @@ struct FilterLibrarySheet: View {
     }
 
     static func subtitle(for e: FilterEntry) -> String {
-        if e.customURL != nil { return "Imported .cube 3D LUT" }
-        if e.savedPreset != nil { return "Saved Custom Recipe" }
+        if e.customURL != nil { return "Custom .cube LUT" }
+        if e.savedPreset != nil { return "Saved recipe" }
+        if let brief = briefDescriptions[e.key] { return brief }
         return LeicaFilterPipeline.resolve(for: e).shortDescription
     }
 
@@ -350,6 +351,281 @@ struct FilterLibrarySheet: View {
         if e.savedPreset != nil { return "RECIPE" }
         return LeicaFilterPipeline.resolve(for: e).badge
     }
+
+    private static let briefDescriptions: [String: String] = [
+        // Leica Neural (3)
+        "leica_m9_neural": "Legendary M9 colors",
+        "leica_m9_vibrant": "Vivid M9 punch",
+        "leica_m3_monopan": "Classic silver-halide B&W",
+
+        // Leica Signature (30)
+        "original": "Natural camera output",
+        "leica_authentic": "Deep Leica contrast",
+        "leica_vibrant": "Bright, vivid Leica color",
+        "l_cls": "Timeless film-like Leica",
+        "l_cnt": "Modern crisp street tone",
+        "l_chr": "Rich slide-film depth",
+        "l_etn": "Warm nostalgic highlights",
+        "l_brs": "Golden brass warmth",
+        "l_tel": "Cool cinema teal",
+        "l_ia": "Signature Leica monochrome",
+        "bw_nat": "Natural tonal B&W",
+        "bw_hc": "High-contrast monochrome",
+        "leica_sepia": "Warm vintage sepia",
+        "leica_blue": "Cool cyanotype blue",
+        "leica_m9": "Classic M9 CCD look",
+        "cv_bixi_common": "Balanced daylight Leica",
+        "cv_bixi_night": "Moody low-light Leica",
+        "leica_90_soft": "Soft portrait glow",
+        "lv3_1": "Classic balanced color",
+        "lv3_2": "Deep moody shadows",
+        "lv3_3": "Earthy olive greens",
+        "lv3_4": "Warm golden daylight",
+        "lv3_5": "Cool metallic silver",
+        "m9_ccd_classic": "Iconic M9 CCD color",
+        "m9_ccd_natural": "Clean true-to-life CCD",
+        "m9_ccd_warm": "Warm golden CCD tone",
+        "m9_ccd_ext_1": "Rich night CCD color",
+        "m9_ccd_ext_2": "Punchy saturated CCD",
+        "eff_tbw": "Toned darkroom B&W",
+        "norm_classic_mono": "Clean classic monochrome",
+
+        // Camera Looks (23)
+        "cl_ricoh_gr3": "Gritty street contrast",
+        "cl_sigma_bf": "Clean sculptural tones",
+        "cl_fuji_cc2": "Muted documentary chrome",
+        "cl_pearl": "Luminous pearlescent glow",
+        "cl_pocket": "Crisp everyday color",
+        "cl_fuji_nn": "Soft nostalgic negative",
+        "cl_fuji_nc": "Classic matte film print",
+        "cl_ricoh_pos": "Bold positive film",
+        "cl_ricoh_neg": "Soft understated negative",
+        "cl_allround_400": "Versatile 400-speed film",
+        "cl_hassel_blue": "Cool medium-format blues",
+        "cl_kodak_5207": "Daylight cinema stock",
+        "cl_fuji_cc": "Subtle editorial chrome",
+        "cl_800t_cool": "Cool tungsten night film",
+        "cl_fuji_c200": "Everyday consumer 35mm",
+        "cl_canon_g7x2": "Warm compact-camera color",
+        "cl_kodak_5219": "Rich tungsten cinema stock",
+        "cl_classic_u": "Vintage universal film",
+        "cl_canon_g12": "Retro CCD compact look",
+        "cl_kodak_64": "Crisp vintage slide film",
+        "cl_portra_160": "Soft portrait skin tones",
+        "cl_hassel_blue2": "Refined medium-format blue",
+        "cl_lumix_s9": "Warm golden-hour look",
+
+        // XPan & Film (13)
+        "xpan_natural": "Clean panoramic color",
+        "xpan_portrait": "Gentle skin highlights",
+        "xpan_landscape": "Crisp scenic depth",
+        "xpan_chrome": "Punchy panoramic slide",
+        "xpan_golden": "Warm sunset glow",
+        "xpan_mono": "Dramatic wide B&W",
+        "xpan_fuji": "Classic green-tinted film",
+        "xpan_zeiss": "Crisp optical contrast",
+        "xpan_portra400": "Warm grain & halation",
+        "xpan_ektar100": "Vivid fine-grain color",
+        "xpan_velvia50": "Deep landscape saturation",
+        "xpan_trix400": "Gritty classic 400 B&W",
+        "xpan_cinestill800t": "Tungsten red halation",
+
+        // Film Stocks (21)
+        "film_cc": "Crisp positive film",
+        "film_nc": "Soft classic negative",
+        "norm_fe250": "Warm daylight 250 film",
+        "norm_fr500": "Grainy high-speed 500",
+        "norm_c50d": "Fine-grain daylight cinema",
+        "norm_c64": "Warm vintage slide",
+        "norm_g200": "Golden everyday 200 film",
+        "norm_h400": "Grainy 400-speed B&W",
+        "norm_p100f": "Fine pastel slide film",
+        "norm_p160nc": "Neutral portrait negative",
+        "norm_p400h": "Airy pastel film glow",
+        "norm_v5207": "Balanced daylight cinema",
+        "norm_bf70": "Retro medium-format film",
+        "norm_f50": "Rich fine-grain slide",
+        "norm_r600": "Instant film color",
+        "norm_600f": "Faded instant print",
+        "norm_film": "Classic 35mm film",
+        "norm_neg_film": "Muted negative print",
+        "norm_filene": "Soft cine-film grain",
+        "norm_classical": "Timeless vintage tone",
+        "norm_bbp": "Deep moody print",
+
+        // Cinematic (20)
+        "eff_fbld": "Soft dreamy bloom",
+        "eff_rh": "Warm crimson highlights",
+        "eff_tc": "Cool teal cinema grade",
+        "eff_db": "Deep midnight blue",
+        "eff_ltg": "Fresh cinematic green",
+        "eff_rl": "Dramatic red neon",
+        "norm_blackgold": "Moody black & gold",
+        "norm_blackice": "Crisp icy shadows",
+        "norm_sibopenk": "Neon magenta & cyan",
+        "norm_green_night": "Moody emerald night",
+        "norm_green_orange": "Bold green & amber",
+        "vid_blackgold": "Cinema black & gold",
+        "vid_central": "Urban film grade",
+        "vid_fantasy": "Dreamy pastel cinema",
+        "vid_lost": "Melancholic muted tone",
+        "vid_meet": "Warm romantic film",
+        "vid_nordic": "Cool minimalist nordic",
+        "vid_rome": "Sunlit European warmth",
+        "vid_summer": "Bright nostalgic summer",
+        "vid_wind": "Airy indie film tone",
+
+        // Portrait (29)
+        "pstyle_hc": "Bold street contrast",
+        "pstyle_ht": "Crisp street texture",
+        "pstyle_bw": "Gritty street B&W",
+        "pstar_clear": "Clear luminous skin",
+        "pstar_warm": "Warm sunlit portrait",
+        "pstar_cool": "Cool studio portrait",
+        "pstar_soft": "Gentle soft-focus skin",
+        "pstar_film": "Filmic portrait look",
+        "pstar_movie": "Cinematic portrait tone",
+        "pstar_dream": "Dreamy soft highlights",
+        "pstar_grace": "Refined graceful skin",
+        "pstar_light": "Airy bright portrait",
+        "pstar_lighting": "Sculpted studio light",
+        "pstar_brown": "Warm bronze portrait",
+        "pstar_pink": "Rosy blush portrait",
+        "pstar_comic": "Bold graphic contrast",
+        "pstar_princess": "Delicate pastel skin",
+        "pstar_queen": "Rich editorial portrait",
+        "mk_soft": "Soft natural blush",
+        "mk_sweet": "Sweet rosy skin",
+        "mk_cool": "Cool clean complexion",
+        "mk_hardline": "Crisp sculpted contrast",
+        "lt2_red": "Vibrant red glow",
+        "lt2_dazzling": "Radiant bright highlights",
+        "lt2_dreamland": "Soft dreamy aura",
+        "lt2_gorgeous": "Rich warm glamour",
+        "lt2_lanshan": "Cool misty twilight",
+        "lt2_nostalgia": "Warm nostalgic haze",
+        "lt2_rainbow": "Prismatic color wash",
+
+        // Lighting (15)
+        "light_2_bright_red": "Vibrant red studio wash",
+        "light_2_dazzling": "Bright studio sparkle",
+        "light_2_dreamland": "Dreamy studio haze",
+        "light_2_gorgeous": "Warm glamour lighting",
+        "light_2_lanshan": "Cool dusk studio light",
+        "light_2_nostalgia": "Warm vintage studio",
+        "light_2_rainbow": "Prismatic studio wash",
+        "light_dot": "Playful bokeh light",
+        "light_holi": "Colorful festival glow",
+        "light_leaf": "Dappled leaf shadows",
+        "light_movie": "Dramatic cinema key light",
+        "light_nature": "Soft natural window light",
+        "light_rainbow": "Prism rainbow flare",
+        "light_shutter": "Venetian blind shadows",
+        "light_stage": "Bold stage spotlight",
+
+        // Standard / Everyday (51)
+        "norm_nature": "Natural everyday color",
+        "norm_neutral": "Balanced neutral tone",
+        "norm_original": "Clean subtle grade",
+        "norm_distinct": "Crisp vivid contrast",
+        "norm_clearness": "Bright airy clarity",
+        "norm_freshness": "Fresh cool daylight",
+        "norm_brightshining": "Luminous bright highlights",
+        "norm_cold_white": "Crisp cool whites",
+        "norm_whitening": "Clean bright skin",
+        "norm_light": "Soft airy brightness",
+        "norm_soft": "Gentle low contrast",
+        "norm_warm": "Cozy golden warmth",
+        "norm_warm_blue": "Warm sun & cool shadows",
+        "norm_fade": "Soft faded blacks",
+        "norm_quiet": "Calm muted tones",
+        "norm_mint": "Fresh mint greens",
+        "norm_oxygen": "Airy cool pastels",
+        "norm_summer": "Bright sunny warmth",
+        "norm_holiday": "Sunlit vacation warmth",
+        "norm_japanese": "Airy Japanese film",
+        "norm_latte": "Creamy warm neutrals",
+        "norm_cookie": "Warm toasted tones",
+        "norm_berry": "Rich berry tint",
+        "norm_orange_honey": "Sweet amber glow",
+        "norm_pink": "Soft rose tint",
+        "norm_pink_orange": "Warm peach blush",
+        "norm_forest_green": "Deep lush greens",
+        "norm_lit_art": "Soft editorial mood",
+        "norm_lively": "Bright energetic color",
+        "norm_mysterious": "Deep moody shadows",
+        "norm_romance": "Soft romantic warmth",
+        "norm_first": "Dreamy pastel warmth",
+        "norm_lilt": "Light breezy tone",
+        "norm_wb": "Crisp high-key B&W",
+        "norm_dolby": "Punchy cinema contrast",
+        "norm_dolby_b": "Bright cinema pop",
+        "norm_hdr2sdr": "Balanced HDR tone",
+        "ai_agave": "Earthy desert greens",
+        "ai_fresh_blue": "Crisp sky blues",
+        "ai_soda": "Cool fizzy cyan",
+        "ai_south_france": "Sunlit Provence warmth",
+        "ai_spring": "Fresh spring greens",
+        "ai_sunny": "Warm sunlit meadow",
+        "ai_sunset": "Golden sunset glow",
+        "ai_sunset_gold": "Rich golden-hour amber",
+        "ai_to": "Classic teal & orange",
+        "cg_distinct": "Vibrant graphic pop",
+        "cg_pink": "Soft graphic pink",
+        "cg_spring": "Fresh pastel spring",
+        "beauty_dusk": "Warm twilight glow",
+        "hdr_flower": "Vivid floral highlights",
+
+        // AI Scenes (33)
+        "scene_autumn": "Warm autumn foliage",
+        "scene_backlight": "Balanced backlit glow",
+        "scene_beach": "Bright coastal blues",
+        "scene_buddha": "Warm temple gold",
+        "scene_building": "Crisp architecture",
+        "scene_candlelight": "Warm candlelit mood",
+        "scene_car": "Glossy metallic contrast",
+        "scene_cat": "Soft pet fur detail",
+        "scene_city": "Crisp urban tones",
+        "scene_cloud": "Dramatic cloud depth",
+        "scene_common": "Balanced everyday look",
+        "scene_cow": "Natural pasture tones",
+        "scene_curry": "Rich spiced warmth",
+        "scene_diving": "Clear underwater blues",
+        "scene_doc": "Crisp readable contrast",
+        "scene_flower": "Vibrant floral color",
+        "scene_food": "Rich appetizing tones",
+        "scene_grass": "Lush meadow greens",
+        "scene_green_plants": "Deep botanical greens",
+        "scene_human": "Natural skin tones",
+        "scene_jewelry": "Sparkling metallic luster",
+        "scene_maple_leaves": "Rich crimson foliage",
+        "scene_motorbike": "Bold street contrast",
+        "scene_night": "Clean night highlights",
+        "scene_overcast": "Soft cloudy balance",
+        "scene_ppt": "Crisp slide clarity",
+        "scene_sea": "Deep ocean blues",
+        "scene_silhouette": "Bold shadowed contrast",
+        "scene_sky": "Rich clear skies",
+        "scene_snow": "Crisp clean whites",
+        "scene_succulent": "Soft sage greens",
+        "scene_sunrise_sunset": "Glowing golden sky",
+        "scene_temple": "Warm heritage tones",
+
+        // Log / Pro (13)
+        "log_709": "Log to standard color",
+        "log_film1": "Log cinematic film 1",
+        "log_film2": "Log cinematic film 2",
+        "log_film3": "Log cinematic film 3",
+        "n_tone_p": "Brighter contrast",
+        "n_tone_m": "Softer contrast",
+        "n_vib_p": "Richer color",
+        "n_vib_m": "Muted color",
+        "n_temp_p": "Warmer balance",
+        "n_temp_m": "Cooler balance",
+        "n_tune_p": "Punchier midtones",
+        "n_tune_m": "Gentler midtones",
+        "hdr_tone": "Expanded dynamic range"
+    ]
 }
 
 // MARK: - Collection Drill-Down View
@@ -375,7 +651,7 @@ struct FilterCollectionDetailView: View {
                             Image(systemName: "cube.transparent")
                                 .font(.system(size: 32))
                                 .foregroundColor(XPanTheme.orange.opacity(0.8))
-                            Text("No custom .cube LUTs or saved recipes yet.")
+                            Text("No custom LUTs or recipes yet.")
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundColor(.white.opacity(0.7))
                             Button {

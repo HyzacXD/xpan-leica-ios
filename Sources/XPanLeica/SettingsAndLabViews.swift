@@ -495,7 +495,7 @@ struct PhotoLabView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11.5))
                         .foregroundColor(.gray)
-                    TextField("Search 251 filters...", text: $searchQuery)
+                    TextField("Search looks...", text: $searchQuery)
                         .font(.system(size: 12))
                         .foregroundColor(.white)
                     if !searchQuery.isEmpty {
