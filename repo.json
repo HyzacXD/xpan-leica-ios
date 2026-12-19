@@ -20,12 +20,21 @@
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "1.8.0-beta2",
-      "versionDate": "2026-12-19T08:23:04Z",
-      "versionDescription": "What's New in v1.8.0-beta2 (Build 15)\n\n1. SOTA Multi-Scale Metal GPU Denoiser & Corner-Cast Fix\n• 6-Pass Single-CommandBuffer GPU Pipeline (IroSotaDenoiser): Runs Variance-Stabilized (Anscombe) Threadgroup-SRAM 7×7×3×3 Patch Non-Local Means on luma, 3-Scale À-Trous B3-Spline BayesShrink Wavelet shrinkage, and a Luma-Guided Joint Bilateral Chroma Pyramid (29×29 effective receptive field) in Float16 GPU tile memory for both Night Mode and Long Exposure.\n• Eliminates Greenish Corner Cast: Measures outer dark-corner YCoCg chromatic drift (Cg/Co) directly on each capture, neutralizes legacy green-skewed XML gains in Long Exposure, and anchors Night Mode per-channel black points so shadowed vignette corners stay velvety neutral black while preserving pinpoint stars (Star Trails / Starry Sky) and vibrant neon highlights.\n\n2. Off-Main-Thread Night Mode & Instant Early Stop\n• Zero Main-Thread Stalls: Moved the Night Mode capture loop and CIRAWFilter RAW demosaicing off @MainActor into a detached background task, added a smooth 12 Hz countdown ticker for the 60-tick dial, and paused redundant live Metal viewfinder grading while the opaque Night overlay is displayed.\n• Instant Early-Stop Shutter: Tapping the stop button during Night Mode or Long Exposure now fires immediately on touch-down, skips the -2 EV highlight bracket, cancels the pending slow-shutter await in <1 ms once at least 1 frame is captured, and returns live viewfinder responsiveness right away while stacking finishes in the background queue.\n\n3. Rebranded to Auri & Iro, Streamlined Intro Cutscene & Tone Palette Reset\n• App Rebrand: Renamed display name and in-app surfaces to Auri and replaced all LUNA / LUNA.4I UI branding with Iro (Iro Night, IRO. corner badge, With Iro. mode splash, Auri Lab) while keeping bundle ID and repo compatibility intact.\n• Streamlined Intro Cutscene: Renamed Settings entry to Replay Intro Cutscene, stripped subtext under HOLD TO BEGIN, updated wordmark to Auri., removed DRAG DOWN TO IGNITE, removed the 5 Specialized Engines and LUNA.4I filter pages, cleaned up the Medium Format headline, and removed the format picker so the tour flows straight into the camera.\n• Tone Palette Reset Pill: Added a sleek auto-appearing ↺ Reset capsule inside the top-right corner of the 2D Tone × Color pad (hidden at 0/0, works in both Camera and Photo Lab).",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.8.0-beta2/Auri-iOS-1.8.0-beta2.ipa",
-      "size": 32335665,
+      "version": "1.8.0",
+      "versionDate": "2026-12-19T15:30:43Z",
+      "versionDescription": "What's New in Auri v1.8.0 (Build 16)\n\n1. iPhone 17+ Front Square Sensor Rotation Fix\n• Dynamic Rotation Coordinator: Replaced hardcoded 90° viewfinder/capture rotation assumptions with AVCaptureDevice.RotationCoordinator bound to the live portrait preview layer, fixing the 90°-left sideways front selfie preview and capture on iPhone 17+ square sensors while keeping iPhone 16 and earlier models unchanged.\n• Tap-to-Focus & AE/AF Parity: Updated viewfinder-to-sensor coordinate mapping to invert the active sensor's native portrait angle (0° / 90° / 180° / 270°) accurately on every lens.\n\n2. SOTA Metal Multi-Scale Denoiser & Dark-Corner Color Fix\n• 6-Pass GPU Denoiser (IroSotaDenoiser): New single-command-buffer Float16 Metal denoiser combining variance-stabilized Patch Non-Local Means with a 3-scale À-Trous B3-Spline BayesShrink wavelet & luma-guided chroma pyramid across both Iro Night and Long Exposure (with pinpoint star protection).\n• Clean Dark Corners: Eliminated greenish/magenta casts in deep shadows and corners via luminance-anchored black points, radial dark-corner YCoCg cast neutralization, and removal of legacy tint multipliers.\n\n3. Smooth Off-Main-Thread Iro Night & Instant Early Stop\n• Zero UI Hitching: Moved Iro Night frame capture and CIRAWFilter development off @MainActor, added a 12 Hz countdown ticker, and skipped redundant live Metal preview grading while the Night overlay is active.\n• Instant Stop: Pressing the shutter stops Iro Night immediately on touch-down with sub-millisecond task cancellation once at least 1 frame has been captured.\n\n4. Auri & Iro Rebrand, Streamlined Intro Cutscene & Tone Palette Reset\n• Auri & Iro Identity: Rebranded the app display name to Auri and night/engine branding to Iro (while preserving bundle ID and Feather update compatibility).\n• Streamlined Intro Cutscene: Simplified to HOLD TO BEGIN → red-dot transition → Hello, photographer. → focused 3-slide feature tour → straight into the camera.\n• Tone Palette Reset Pill: Added an auto-appearing subtle ↺ Reset pill in the top-right corner of the 2D Tone Palette pad in both Camera and Photo Lab.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.8.0/Auri-iOS-1.8.0.ipa",
+      "size": 32361251,
       "versions": [
+        {
+          "version": "1.8.0",
+          "date": "2026-12-19T15:30:43Z",
+          "localizedDescription": "What's New in Auri v1.8.0 (Build 16)\n\n1. iPhone 17+ Front Square Sensor Rotation Fix\n• Dynamic Rotation Coordinator: Replaced hardcoded 90° viewfinder/capture rotation assumptions with AVCaptureDevice.RotationCoordinator bound to the live portrait preview layer, fixing the 90°-left sideways front selfie preview and capture on iPhone 17+ square sensors while keeping iPhone 16 and earlier models unchanged.\n• Tap-to-Focus & AE/AF Parity: Updated viewfinder-to-sensor coordinate mapping to invert the active sensor's native portrait angle (0° / 90° / 180° / 270°) accurately on every lens.\n\n2. SOTA Metal Multi-Scale Denoiser & Dark-Corner Color Fix\n• 6-Pass GPU Denoiser (IroSotaDenoiser): New single-command-buffer Float16 Metal denoiser combining variance-stabilized Patch Non-Local Means with a 3-scale À-Trous B3-Spline BayesShrink wavelet & luma-guided chroma pyramid across both Iro Night and Long Exposure (with pinpoint star protection).\n• Clean Dark Corners: Eliminated greenish/magenta casts in deep shadows and corners via luminance-anchored black points, radial dark-corner YCoCg cast neutralization, and removal of legacy tint multipliers.\n\n3. Smooth Off-Main-Thread Iro Night & Instant Early Stop\n• Zero UI Hitching: Moved Iro Night frame capture and CIRAWFilter development off @MainActor, added a 12 Hz countdown ticker, and skipped redundant live Metal preview grading while the Night overlay is active.\n• Instant Stop: Pressing the shutter stops Iro Night immediately on touch-down with sub-millisecond task cancellation once at least 1 frame has been captured.\n\n4. Auri & Iro Rebrand, Streamlined Intro Cutscene & Tone Palette Reset\n• Auri & Iro Identity: Rebranded the app display name to Auri and night/engine branding to Iro (while preserving bundle ID and Feather update compatibility).\n• Streamlined Intro Cutscene: Simplified to HOLD TO BEGIN → red-dot transition → Hello, photographer. → focused 3-slide feature tour → straight into the camera.\n• Tone Palette Reset Pill: Added an auto-appearing subtle ↺ Reset pill in the top-right corner of the 2D Tone Palette pad in both Camera and Photo Lab.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.8.0/Auri-iOS-1.8.0.ipa",
+          "size": 32361251,
+          "minOSVersion": "17.0",
+          "buildVersion": "16"
+        },
         {
           "version": "1.8.0-beta2",
           "date": "2026-12-19T08:23:04Z",
@@ -139,6 +148,16 @@
   ],
   "news": [
     {
+      "title": "Auri iOS v1.8.0 (Build 16)",
+      "identifier": "xpan-leica-release-v1.8.0",
+      "caption": "iPhone 17+ Front Square Sensor Rotation Fix • SOTA Metal Multi-Scale Denoiser & Dark-Corner Color Fix • Smooth Off-Main-Thread Iro Night & Instant Early Stop • Auri & Iro Rebrand, Streamlined Intro Cutscene & Tone Palet…",
+      "tintColor": "#E30613",
+      "date": "2026-12-19T15:30:43Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.8.0",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "Auri iOS v1.8.0-beta2 (Build 15)",
       "identifier": "xpan-leica-release-v1.8.0-beta2",
       "caption": "SOTA Multi-Scale Metal GPU Denoiser & Corner-Cast Fix • Off-Main-Thread Night Mode & Instant Early Stop • Rebranded to Auri & Iro, Streamlined Intro Cutscene & Tone Palette Reset",
@@ -146,7 +165,7 @@
       "date": "2026-12-19T08:23:04Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.8.0-beta2",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "XPan Leica iOS v1.7.1-beta1 (Build 13)",
@@ -175,16 +194,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-16T13:47:24Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.6.1",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "XPan Leica iOS v1.6.0 (Build 10)",
-      "identifier": "xpan-leica-release-v1.6.0",
-      "caption": "Night Mode stack • Long Exposure (Ambilight) • Leica filter pipelines for all 251 filters • Tap-to-focus & AE/AF lock • Ultra Pixel & HQ stability • Fixed: flipped photo overlay",
-      "tintColor": "#E30613",
-      "date": "2026-12-15T17:27:57Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.6.0",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
