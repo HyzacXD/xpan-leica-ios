@@ -58,6 +58,7 @@ struct GCamCameraView: View {
     @State private var shutterPressed: Bool = false
     @State private var burstArmWork: DispatchWorkItem? = nil
     @State private var burstTriggeredThisPress: Bool = false
+    @State private var stopTriggeredOnDown: Bool = false
 
     private var activeFilterEntry: FilterEntry {
         catalog.byKey(settings.filterKey)
@@ -1226,8 +1227,13 @@ struct GCamCameraView: View {
                     guard !shutterPressed else { return }
                     shutterPressed = true
                     burstTriggeredThisPress = false
+                    stopTriggeredOnDown = false
                     burstArmWork?.cancel()
-                    if supportsBurst {
+                    if isStopAction {
+                        // Fire early-stop IMMEDIATELY on touch-down for instant Night / Long Exp responsiveness!
+                        stopTriggeredOnDown = true
+                        camera.triggerCapture(mode: activeMode)
+                    } else if supportsBurst {
                         let work = DispatchWorkItem {
                             if shutterPressed {
                                 burstTriggeredThisPress = true
@@ -1242,7 +1248,9 @@ struct GCamCameraView: View {
                     burstArmWork?.cancel()
                     burstArmWork = nil
                     shutterPressed = false
-                    if burstTriggeredThisPress {
+                    if stopTriggeredOnDown {
+                        stopTriggeredOnDown = false
+                    } else if burstTriggeredThisPress {
                         burstTriggeredThisPress = false
                         camera.stopBurstCapture()
                     } else {

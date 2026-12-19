@@ -980,15 +980,18 @@ final class LunaNightAccumulator {
             return 1.0
         }
 
-        // Per-channel black points eliminate magenta/purple cast in lifted night shadows
-        let bpR = min(histPct(histR, 0.002) * 0.9, 0.006)
-        let bpG = min(histPct(histG, 0.002) * 0.9, 0.006)
-        let bpB = min(histPct(histB, 0.002) * 0.9, 0.006)
+        // Luminance-anchored per-channel black points prevent premature R/B clipping from leaving a green floor in dark corners
+        let bp = min(histPct(histY, 0.002) * 0.85, 0.005)
+        let rawBpR = min(histPct(histR, 0.002) * 0.9, 0.006)
+        let rawBpG = min(histPct(histG, 0.002) * 0.9, 0.006)
+        let rawBpB = min(histPct(histB, 0.002) * 0.9, 0.006)
+        let bpR = bp + (rawBpR - bp) * 0.45
+        let bpB = bp + (rawBpB - bp) * 0.45
+        let bpG = max(bp + (rawBpG - bp) * 0.55, min(bpR, bpB))
         let invR = 1.0 / max(1e-4, 1.0 - bpR)
         let invG = 1.0 / max(1e-4, 1.0 - bpG)
         let invB = 1.0 / max(1e-4, 1.0 - bpB)
 
-        let bp = min(histPct(histY, 0.002) * 0.8, 0.004)
         let invBp = 1.0 / max(1e-4, 1.0 - bp)
         let medY = max((histPct(histY, 0.50) - bp) * invBp, 1e-4)
 
@@ -1142,8 +1145,8 @@ final class LunaNightAccumulator {
                     yo = yc
                 }
 
-                // Low-luma chroma reliability desaturation (keeps deep blacks clean & neutral)
-                let sw = ss(0.0006, 0.008, yp)
+                // Low-luma chroma reliability desaturation (keeps deep blacks & dark corners clean & neutral)
+                let sw = ss(0.0008, 0.014, yp)
                 if sw < 1.0 {
                     r = yo + (r - yo) * sw
                     g = yo + (g - yo) * sw
@@ -1192,7 +1195,19 @@ final class LunaNightAccumulator {
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
         ) else { return nil }
-        return UIImage(cgImage: cg)
+        let stacked = UIImage(cgImage: cg)
+        // SOTA 6-pass Metal GPU denoiser (Variance-Stabilized Patch NLM + 3-Scale À-Trous BayesShrink Wavelet +
+        // Luma-Guided Chroma Pyramid + Adaptive Dark-Corner Green-Cast Neutralizer)
+        return IroSotaDenoiser.shared.denoise(
+            image: stacked,
+            profile: IroSotaDenoiser.Profile(
+                iso: measuredISO,
+                frameCount: frameCount,
+                isLongExposure: false,
+                preservePinpointStars: false,
+                strength: 1.05
+            )
+        )
     }
 
     /// Blends an optional short-exposure sRGB JPEG highlight anchor (linearized via exact sRGB EOTF) into bright
@@ -1470,6 +1485,7 @@ final class LongExposureAccumulator {
     private var refCI: CIImage?
     private var lastTranslation: CGAffineTransform = .identity
     private var lastRegFrame: Int = -1
+    private let measuredISO: Float
     private(set) var frameCount: Int = 0
 
     private static let srgbToLinear: [Float] = (0..<256).map { i in
@@ -1477,11 +1493,12 @@ final class LongExposureAccumulator {
         return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
     }
 
-    init(width: Int, height: Int, mode: LongExposureMode, ciContext: CIContext = ImagePipeline.shared.ciContext) {
+    init(width: Int, height: Int, mode: LongExposureMode, iso: Float = 800, ciContext: CIContext = ImagePipeline.shared.ciContext) {
         self.mode = mode
         self.config = AmbilightParameterLoader.shared.config(for: mode)
         self.width = max(64, width)
         self.height = max(64, height)
+        self.measuredISO = max(50, iso)
         self.ciContext = ciContext
         let n = self.width * self.height
         self.sumLinR = [Float](repeating: 0, count: n)
@@ -1710,9 +1727,21 @@ final class LongExposureAccumulator {
         return render(stride: step)
     }
 
-    /// Full-resolution linear-light Ambilight long exposure output (AmbilightEngine.postProc equivalent).
+    /// Full-resolution linear-light Ambilight long exposure output + SOTA Metal GPU denoising & corner-cast neutralization.
     func renderFull() -> UIImage? {
-        return render(stride: 1)
+        guard let rawImg = render(stride: 1) else { return nil }
+        let isAstro = (mode == .starTrails || mode == .starrySky)
+        let strength: Float = (mode == .silkyWater || mode == .movingCrowd) ? 0.90 : 1.10
+        return IroSotaDenoiser.shared.denoise(
+            image: rawImg,
+            profile: IroSotaDenoiser.Profile(
+                iso: measuredISO,
+                frameCount: frameCount,
+                isLongExposure: true,
+                preservePinpointStars: isAstro,
+                strength: strength
+            )
+        )
     }
 
     private func render(stride: Int) -> UIImage? {
@@ -1722,11 +1751,12 @@ final class LongExposureAccumulator {
         let invN = 1.0 / Float(frameCount)
         var out = [UInt8](repeating: 255, count: outW * outH * 4)
 
-        // Apply exact XML RGB gains (pp_param_6/7/8 from ambilight_parameter.xml, porting_spec.md §2.5:
-        // linear -> apply RGB gains (pp6/7/8) -> highlight rolloff (0.86 knee))
-        let effGainR = config.gainR
-        let effGainG = config.gainG
-        let effGainB = config.gainB
+        // iPhone video frames are already accurately white-balanced by Apple's ISP; neutralize the legacy
+        // Xiaomi sensor-specific green/yellow skew (G=1.1, B=0.9) so dark shadows & corners stay color-true!
+        let avgGain = max(0.5, (config.gainR + config.gainG + config.gainB) / 3.0)
+        let effGainR: Float = 1.0 + (config.gainR / avgGain - 1.0) * 0.12
+        let effGainG: Float = 1.0
+        let effGainB: Float = 1.0 + (config.gainB / avgGain - 1.0) * 0.12
 
         let bs = max(16, config.blockSize)
         let blockArea = Float(bs * bs * max(1, frameCount - 1))

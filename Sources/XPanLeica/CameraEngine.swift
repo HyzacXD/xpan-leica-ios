@@ -520,7 +520,21 @@ final class CameraEngine: NSObject, ObservableObject {
     private nonisolated(unsafe) var developSessionToken: Int = 0
 
     // Night / Long Exposure state
-    private nonisolated(unsafe) var nightActive = false
+    private struct NightCaptureControl: @unchecked Sendable {
+        var active: Bool = false
+        var stopRequested: Bool = false
+        var framesCaptured: Int = 0
+        var task: Task<Void, Never>? = nil
+        var timer: DispatchSourceTimer? = nil
+    }
+    private nonisolated let nightControlBox = OSAllocatedUnfairLock(initialState: NightCaptureControl())
+    private nonisolated var nightActive: Bool {
+        get { nightControlBox.withLock { $0.active } }
+        set { nightControlBox.withLock { $0.active = newValue } }
+    }
+    private nonisolated var isNightRunningOrStopping: Bool {
+        nightControlBox.withLock { $0.active || $0.task != nil }
+    }
 
     private nonisolated let longExpLock = NSLock()
     private nonisolated(unsafe) var longExpAccumulator: LongExposureAccumulator?
@@ -681,7 +695,7 @@ final class CameraEngine: NSObject, ObservableObject {
     func stop() {
         // B1 + B2: deterministically terminate Night/LongExp/Burst and restore normal exposure/FPS BEFORE stopping session!
         stopBurstCapture()
-        nightActive = false
+        cancelNightCaptureHard()
         _ = specialExposureGenBox.withLock { $0 += 1; return $0 }
 
         var abortedLongExp = false
@@ -1642,7 +1656,7 @@ final class CameraEngine: NSObject, ObservableObject {
     // MARK: - Main Capture Dispatcher & Hold-to-Burst
 
     func triggerCapture(mode: CaptureMode) {
-        if nightActive { finishNightCapture(); return }
+        if isNightRunningOrStopping { finishNightCapture(); return }
         if isLongExposureActive() { finishLongExposure(); return }
 
         switch mode {
@@ -2582,8 +2596,34 @@ final class CameraEngine: NSObject, ObservableObject {
         let nightOrient = orientationBox.withLock { $0 }
         let params = renderParams
         let flashFired = (flashMode == 1)
-        nightActive = true
         let nightGen = specialExposureGenBox.withLock { $0 += 1; return $0 }
+        let uiStartTime = CFAbsoluteTimeGetCurrent()
+
+        // Smooth 12Hz background countdown ticker so LunaNightOverlay glides at 60fps without stalling @MainActor
+        let countdownTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        countdownTimer.schedule(deadline: .now() + 0.08, repeating: 1.0 / 12.0, leeway: .milliseconds(16))
+        countdownTimer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            let stillActive = self.nightControlBox.withLock { $0.active && !$0.stopRequested }
+            guard stillActive else { return }
+            let rem = max(0.0, secs - (CFAbsoluteTimeGetCurrent() - uiStartTime))
+            self.onMainAsync {
+                if self.isCapturing {
+                    self.nightRemainingSec = rem
+                }
+            }
+        }
+
+        let prevTimer: DispatchSourceTimer? = nightControlBox.withLock { st in
+            let old = st.timer
+            st.active = true
+            st.stopRequested = false
+            st.framesCaptured = 0
+            st.timer = countdownTimer
+            return old
+        }
+        prevTimer?.cancel()
+        countdownTimer.resume()
 
         let applyStartUI = {
             self.isCapturing = true
@@ -2596,9 +2636,21 @@ final class CameraEngine: NSObject, ObservableObject {
         }
         if Thread.isMainThread { applyStartUI() } else { DispatchQueue.main.async(execute: applyStartUI) }
 
-        Task {
+        // Run the entire Night Mode capture & CIRAWFilter development pipeline OFF @MainActor so the UI
+        // stays silky-smooth and early-stop shutter taps respond instantaneously!
+        let nightWork = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self = self else { return }
             defer {
-                self.nightActive = false
+                let timerToCancel: DispatchSourceTimer? = self.nightControlBox.withLock { st in
+                    let t = st.timer
+                    st.active = false
+                    st.stopRequested = false
+                    st.framesCaptured = 0
+                    st.task = nil
+                    st.timer = nil
+                    return t
+                }
+                timerToCancel?.cancel()
                 self.restoreCameraAfterSpecialCapture(forceUnlockExposure: true)
                 self.endExclusiveCapture()
             }
@@ -2608,10 +2660,13 @@ final class CameraEngine: NSObject, ObservableObject {
             let engagedSlowShutter = nightSetup.engagedSlowShutter
             let useBayerRaw = nightSetup.canUseBayerRaw && !flashFired
 
-            await MainActor.run {
-                self.captureStageLabel = useBayerRaw
-                    ? (isTripod ? "NIGHT · 16-bit Bayer RAW Tripod" : "NIGHT · 16-bit Bayer RAW Stack")
-                    : (isTripod ? "NIGHT · Tripod OIS Stack" : "NIGHT · OIS Multi-Frame Stack")
+            let stillRunning = self.nightControlBox.withLock { $0.active && !$0.stopRequested }
+            if stillRunning && !Task.isCancelled {
+                await MainActor.run {
+                    self.captureStageLabel = useBayerRaw
+                        ? (isTripod ? "NIGHT · 16-bit Bayer RAW Tripod" : "NIGHT · 16-bit Bayer RAW Stack")
+                        : (isTripod ? "NIGHT · Tripod OIS Stack" : "NIGHT · OIS Multi-Frame Stack")
+                }
             }
 
             let targetFrameCount: Int
@@ -2624,8 +2679,10 @@ final class CameraEngine: NSObject, ObservableObject {
                 targetFrameCount = max(6, min(14, byTime))
             }
 
-            // Brief 80ms settle after awaited setExposureModeCustom completion so the very first sensor frame uses exact custom exposure
-            try? await Task.sleep(nanoseconds: engagedSlowShutter ? 80_000_000 : 30_000_000)
+            // Brief settle after awaited setExposureModeCustom completion so frame 1 uses exact custom exposure
+            if !Task.isCancelled && self.nightControlBox.withLock({ $0.active && !$0.stopRequested }) {
+                try? await Task.sleep(nanoseconds: engagedSlowShutter ? 80_000_000 : 30_000_000)
+            }
 
             var stillFrames: [(ci: CIImage, isLinear: Bool)] = []
             var capturedExif = self.currentLiveExif()
@@ -2637,19 +2694,24 @@ final class CameraEngine: NSObject, ObservableObject {
             let maxAttempts = targetFrameCount + 4
             var attempt = 0
 
-            // Continuous zero-sleep burst during the capture window so handheld drift stays minimal!
+            // Continuous zero-sleep burst during the capture window — runs 100% off @MainActor!
             while stillFrames.count < targetFrameCount && attempt < maxAttempts && CFAbsoluteTimeGetCurrent() < deadline {
-                // B2: deterministically break if stopped, cancelled, or session halted!
-                guard self.nightActive, !Task.isCancelled, self.session.isRunning else { break }
+                let stopNow = self.nightControlBox.withLock { !$0.active || $0.stopRequested }
+                // Allow frame 1 to complete on first stop tap only if not cancelled; once >=1 frame exists, break immediately
+                if Task.isCancelled || !self.session.isRunning { break }
+                if stopNow && !stillFrames.isEmpty { break }
+                if stopNow && attempt > 0 { break }
+
                 attempt += 1
-                if let (jpgData, exif, dng) = try? await self.captureStillPhotoData(
-                    wantRaw: useBayerRaw,
-                    preferBayerOnly: true,
-                    bayerOnlyNoProRaw: true,
-                    useMaxResolution: false,
-                    qualityPriority: .speed,
-                    orientationOverride: nightOrient
-                ) {
+                do {
+                    let (jpgData, exif, dng) = try await self.captureStillPhotoData(
+                        wantRaw: useBayerRaw,
+                        preferBayerOnly: true,
+                        bayerOnlyNoProRaw: true,
+                        useMaxResolution: false,
+                        qualityPriority: .speed,
+                        orientationOverride: nightOrient
+                    )
                     let frameExp = exif.exposureTime ?? 0
                     let frameISO = Float(exif.iso ?? 0)
                     let gateTol = 0.12
@@ -2665,6 +2727,7 @@ final class CameraEngine: NSObject, ObservableObject {
                         continue
                     }
 
+                    // Develop RAW DNG / decode CIImage strictly on this detached background thread!
                     if useBayerRaw, let rawData = dng,
                        let devRaw = ImagePipeline.shared.developRawDng(data: rawData, style: .nightRaw, iso: max(100, frameISO)) {
                         let cropped = ImagePipeline.shared.cropToBody(devRaw, body: params.body)
@@ -2675,42 +2738,60 @@ final class CameraEngine: NSObject, ObservableObject {
                         if stackDim == nil { stackDim = Self.computeNightDimensions(forExtent: cropped.extent) }
                         stillFrames.append((ci: cropped, isLinear: false))
                     }
+                } catch is CancellationError {
+                    break
+                } catch {
+                    if self.nightControlBox.withLock({ !$0.active || $0.stopRequested }) { break }
                 }
 
-                let elapsed = CFAbsoluteTimeGetCurrent() - startTime
-                let rem = max(0, secs - elapsed)
-                let progress = min(0.72, 0.72 * Double(stillFrames.count) / Double(max(1, targetFrameCount)))
                 let capturedCount = stillFrames.count
-                await MainActor.run {
-                    self.nightFramesCount = capturedCount
-                    self.nightRemainingSec = rem
-                    self.captureProgress = progress
-                    AudioHapticsEngine.shared.hapticLight()
+                let userStopped = self.nightControlBox.withLock { st -> Bool in
+                    st.framesCaptured = capturedCount
+                    return !st.active || st.stopRequested
                 }
+
+                let progress = min(0.72, 0.72 * Double(capturedCount) / Double(max(1, targetFrameCount)))
+                self.onMainAsync {
+                    self.nightFramesCount = capturedCount
+                    self.captureProgress = progress
+                    if !userStopped {
+                        AudioHapticsEngine.shared.hapticLight()
+                    }
+                }
+
+                if userStopped { break }
             }
 
-            // Capture 1 intentional short-exposure highlight anchor (-2 EV bracket) ONLY in dark scenes!
+            // Capture 1 intentional short-exposure highlight anchor (-2 EV bracket) ONLY when not stopped early!
             var highlightAnchor: CIImage? = nil
-            if self.nightActive && !Task.isCancelled && self.session.isRunning && engagedSlowShutter && !stillFrames.isEmpty {
+            let allowHighlightBracket = self.nightControlBox.withLock { $0.active && !$0.stopRequested }
+            if allowHighlightBracket && !Task.isCancelled && self.session.isRunning && engagedSlowShutter && !stillFrames.isEmpty {
                 let shortApplied = await self.engageShortHighlightShutterForNightAsync(generation: nightGen)
-                if shortApplied && self.nightActive {
+                if shortApplied && !Task.isCancelled && self.nightControlBox.withLock({ $0.active && !$0.stopRequested }) {
                     try? await Task.sleep(nanoseconds: 60_000_000)
-                    if let (hJpg, _, _) = try? await self.captureStillPhotoData(
-                        wantRaw: false,
-                        preferBayerOnly: false,
-                        bayerOnlyNoProRaw: false,
-                        useMaxResolution: false,
-                        qualityPriority: .speed,
-                        orientationOverride: nightOrient
-                    ), let hCI = CIImage(data: hJpg, options: [.applyOrientationProperty: true]) {
-                        highlightAnchor = ImagePipeline.shared.cropToBody(hCI, body: params.body)
+                    if !Task.isCancelled && self.nightControlBox.withLock({ $0.active && !$0.stopRequested }) {
+                        if let (hJpg, _, _) = try? await self.captureStillPhotoData(
+                            wantRaw: false,
+                            preferBayerOnly: false,
+                            bayerOnlyNoProRaw: false,
+                            useMaxResolution: false,
+                            qualityPriority: .speed,
+                            orientationOverride: nightOrient
+                        ), let hCI = CIImage(data: hJpg, options: [.applyOrientationProperty: true]) {
+                            highlightAnchor = ImagePipeline.shared.cropToBody(hCI, body: params.body)
+                        }
                     }
                 }
             }
 
-            self.nightActive = false
-            // AWAIT hardware exposure & frame-rate reset BEFORE releasing viewfinder so shutter speed is NEVER left slow!
-            await self.restoreCameraAfterSpecialCaptureAsync(forceUnlockExposure: true)
+            // Stop countdown timer & release viewfinder UI IMMEDIATELY so early stop feels instant (<25ms)!
+            let timerToCancel: DispatchSourceTimer? = self.nightControlBox.withLock { st in
+                let t = st.timer
+                st.active = false
+                st.timer = nil
+                return t
+            }
+            timerToCancel?.cancel()
 
             let nightPayload = NightStackJobPayload(frames: stillFrames, highlightAnchor: highlightAnchor)
             stillFrames.removeAll()
@@ -2737,7 +2818,12 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.nightRemainingSec = 0
                 self.captureProgress = 1.0
             }
+
+            // AWAIT hardware exposure & frame-rate reset cleanly on sessionQueue before releasing exclusiveCapture!
+            await self.restoreCameraAfterSpecialCaptureAsync(forceUnlockExposure: true)
         }
+
+        nightControlBox.withLock { $0.task = nightWork }
     }
 
     /// Evaluates live exposure & Bayer RAW support on `sessionQueue`, locks focus/WB, and AWAITS `setExposureModeCustom`
@@ -2901,7 +2987,37 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     nonisolated private func finishNightCapture() {
-        nightActive = false
+        let (timerToCancel, taskToCancel, hasFrames): (DispatchSourceTimer?, Task<Void, Never>?, Bool) = nightControlBox.withLock { st in
+            let wasAlreadyStopping = st.stopRequested
+            st.active = false
+            st.stopRequested = true
+            let t = st.timer
+            st.timer = nil
+            // If >=1 frame is already captured (or user taps stop a 2nd time), cancel immediately so
+            // AsyncPromise wakes up in <1ms instead of blocking on the next slow-shutter exposure!
+            let shouldCancelNow = st.framesCaptured >= 1 || wasAlreadyStopping
+            return (t, shouldCancelNow ? st.task : nil, st.framesCaptured >= 1)
+        }
+        timerToCancel?.cancel()
+        taskToCancel?.cancel()
+        onMainAsync {
+            AudioHapticsEngine.shared.hapticMedium()
+            self.captureStageLabel = hasFrames ? "FINISHING NIGHT STACK..." : "FINISHING 1ST FRAME..."
+        }
+    }
+
+    nonisolated private func cancelNightCaptureHard() {
+        let (timerToCancel, taskToCancel): (DispatchSourceTimer?, Task<Void, Never>?) = nightControlBox.withLock { st in
+            st.active = false
+            st.stopRequested = true
+            let tm = st.timer
+            let tk = st.task
+            st.timer = nil
+            st.task = nil
+            return (tm, tk)
+        }
+        timerToCancel?.cancel()
+        taskToCancel?.cancel()
     }
 
     // MARK: - Complete leica.apk Ambilight Long Exposure (6 Modes + XML Output Caps + Per-Scene Exposure Rules)
@@ -2942,7 +3058,8 @@ final class CameraEngine: NSObject, ObservableObject {
         let maxCap = max(xmlCfg.maxWidth, xmlCfg.maxHeight)
         let dim = Self.computeLongExpDimensions(body: renderParams.body, orientation: leOrient, maxCap: maxCap)
 
-        let acc = LongExposureAccumulator(width: dim.w, height: dim.h, mode: mode)
+        let liveISO = telemetryBox.withLock { $0.iso }
+        let acc = LongExposureAccumulator(width: dim.w, height: dim.h, mode: mode, iso: liveISO)
         longExpLock.lock()
         longExpAccumulator = acc
         longExpOrientation = leOrient
@@ -3637,10 +3754,13 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
             }
 
             // Direct off-main-thread Metal render on pre-scaled drawable bounds!
-            let params = renderParams
-            let iso = telemetryBox.withLock { $0.iso }
-            previewView.renderOffMainThread(rawCI: rawCI) { fittedCI in
-                ImagePipeline.shared.applyGrading(to: fittedCI, params: params, iso: iso, isPreview: true)
+            // Skip redundant GPU preview grading while Night Mode's opaque frozenFrame + dial overlay covers the viewfinder.
+            if !nightActive {
+                let params = renderParams
+                let iso = telemetryBox.withLock { $0.iso }
+                previewView.renderOffMainThread(rawCI: rawCI) { fittedCI in
+                    ImagePipeline.shared.applyGrading(to: fittedCI, params: params, iso: iso, isPreview: true)
+                }
             }
         }
     }
