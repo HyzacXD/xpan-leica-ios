@@ -68,6 +68,14 @@ final class FastMetalPreviewView: UIView {
     private nonisolated let renderSemaphore = DispatchSemaphore(value: 2)
     private nonisolated let sizeLock = NSLock()
     private nonisolated(unsafe) var cachedDrawableSize: CGSize = CGSize(width: 720, height: 960)
+    var onWindowAttached: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            onWindowAttached?()
+        }
+    }
 
     override init(frame: CGRect) {
         let dev = MTLCreateSystemDefaultDevice()
@@ -323,6 +331,14 @@ final class CameraEngine: NSObject, ObservableObject {
     private nonisolated let motionManager = CMMotionManager()
     private nonisolated(unsafe) var subjectChangeObserver: NSObjectProtocol?
     private nonisolated(unsafe) var focusAdjustingObserver: NSKeyValueObservation?
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private nonisolated(unsafe) var previewRotationObserver: NSKeyValueObservation?
+    private var rotationCoordinatorDeviceID: String?
+    /// Native portrait-upright `videoRotationAngle` for the active sensor (90° on iPhone 16 & below / back cameras;
+    /// 0° on iPhone 17+ front square sensor), resolved dynamically from `AVCaptureDevice.RotationCoordinator`.
+    private nonisolated let portraitBaseAngleBox = OSAllocatedUnfairLock<CGFloat>(initialState: 90)
+    private nonisolated let devicePortraitAngleCache = OSAllocatedUnfairLock<[String: CGFloat]>(initialState: [:])
+    private nonisolated let activeDeviceIDBox = OSAllocatedUnfairLock<String?>(initialState: nil)
     private nonisolated(unsafe) var tapFocusResumeWork: DispatchWorkItem?
     private nonisolated(unsafe) var focusSettleTimeoutWork: DispatchWorkItem?
     private nonisolated(unsafe) var focusGeneration: Int = 0
@@ -567,12 +583,16 @@ final class CameraEngine: NSObject, ObservableObject {
     override init() {
         self.previewView = FastMetalPreviewView(frame: .zero)
         super.init()
+        self.previewView.onWindowAttached = { [weak self] in
+            self?.refreshRotationCoordinatorForActiveDevice()
+        }
         discoverPhysicalHardware()
     }
 
     deinit {
         cancelAllPendingCaptures(message: "Camera engine deallocated")
         focusAdjustingObserver?.invalidate()
+        previewRotationObserver?.invalidate()
         if let obs = subjectChangeObserver {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -781,13 +801,18 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private func configureSession() {
         let wantFront = isFrontCamera
+        let targetKind: PhysicalLensKind = wantFront ? .front : .wide
+        if let targetDev = device(for: targetKind) {
+            // Resolve exact sensor portrait rotation angle (90° on iPhone 16 & below / back lenses; 0° on iPhone 17+
+            // front square sensor) on MainActor BEFORE sessionQueue enters beginConfiguration().
+            _ = installRotationCoordinator(for: targetDev)
+        }
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             self.sessionIsFrontCamera = wantFront
             self.session.beginConfiguration()
             self.session.sessionPreset = .photo
 
-            let targetKind: PhysicalLensKind = wantFront ? .front : .wide
             guard let dev = self.device(for: targetKind),
                   let input = try? AVCaptureDeviceInput(device: dev) else {
                 self.session.commitConfiguration()
@@ -800,6 +825,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.videoInput = input
                 self.currentDevice = dev
                 self.activePhysicalKind = targetKind
+                self.activeDeviceIDBox.withLock { $0 = dev.uniqueID }
             }
 
             // Native full-range NV12 YUV -> zero ISP BGRA conversion overhead, 2.5x lower memory bandwidth!
@@ -971,13 +997,96 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    nonisolated private func updateVideoConnections() {
-        // Viewfinder stays portrait-locked (90°) to match the portrait UI shell
-        if let conn = videoOutput.connection(with: .video) {
-            if conn.isVideoRotationAngleSupported(90) {
-                conn.videoRotationAngle = 90
+    nonisolated private static func normalizedQuarterTurnAngle(_ angle: CGFloat) -> CGFloat {
+        let snapped = (Int((angle / 90.0).rounded()) * 90) % 360
+        return CGFloat(snapped < 0 ? snapped + 360 : snapped)
+    }
+
+    /// Installs `AVCaptureDevice.RotationCoordinator` against our portrait-locked `previewView.layer` so
+    /// every sensor (including the portrait-native square front sensor on iPhone 17+) gets its exact upright angle.
+    @discardableResult
+    private func installRotationCoordinator(for dev: AVCaptureDevice) -> CGFloat {
+        let hasWindow = (previewView.window != nil)
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: previewView.layer)
+        rotationCoordinator = coordinator
+        rotationCoordinatorDeviceID = dev.uniqueID
+        previewRotationObserver?.invalidate()
+
+        let resolvedAngle: CGFloat
+        if hasWindow {
+            let angle = Self.normalizedQuarterTurnAngle(coordinator.videoRotationAngleForHorizonLevelPreview)
+            devicePortraitAngleCache.withLock { $0[dev.uniqueID] = angle }
+            resolvedAngle = angle
+        } else {
+            // `videoRotationAngleForHorizonLevelPreview` returns 0 until previewView is in a window;
+            // fall back to cached value or 90° until `didMoveToWindow()` refreshes it.
+            resolvedAngle = devicePortraitAngleCache.withLock { $0[dev.uniqueID] } ?? 90
+        }
+        portraitBaseAngleBox.withLock { $0 = resolvedAngle }
+
+        let expectedID = dev.uniqueID
+        previewRotationObserver = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] coord, _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self = self,
+                          self.rotationCoordinatorDeviceID == expectedID,
+                          self.previewView.window != nil else { return }
+                    let angle = Self.normalizedQuarterTurnAngle(coord.videoRotationAngleForHorizonLevelPreview)
+                    self.devicePortraitAngleCache.withLock { $0[expectedID] = angle }
+                    let prev = self.portraitBaseAngleBox.withLock { val -> CGFloat in
+                        let old = val
+                        val = angle
+                        return old
+                    }
+                    if prev != angle {
+                        self.sessionQueue.async { [weak self] in
+                            guard let self = self, self.currentDevice?.uniqueID == expectedID else { return }
+                            self.updateVideoConnections()
+                        }
+                    }
+                }
             }
-            conn.isVideoMirrored = sessionIsFrontCamera
+        }
+        return resolvedAngle
+    }
+
+    private func refreshRotationCoordinatorForActiveDevice() {
+        guard previewView.window != nil else { return }
+        let allDevices = [physicalUW, physicalWide, physicalTele, physicalFront].compactMap { $0 }
+        for dev in allDevices {
+            let probe = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: previewView.layer)
+            let angle = Self.normalizedQuarterTurnAngle(probe.videoRotationAngleForHorizonLevelPreview)
+            devicePortraitAngleCache.withLock { $0[dev.uniqueID] = angle }
+        }
+
+        let activeID = activeDeviceIDBox.withLock { $0 }
+        let activeDev = allDevices.first(where: { $0.uniqueID == activeID })
+            ?? device(for: isFrontCamera ? .front : .wide)
+        guard let dev = activeDev else { return }
+
+        let prev = portraitBaseAngleBox.withLock { $0 }
+        let next = installRotationCoordinator(for: dev)
+        if prev != next {
+            let expectedID = dev.uniqueID
+            sessionQueue.async { [weak self] in
+                guard let self = self, self.currentDevice?.uniqueID == expectedID else { return }
+                self.updateVideoConnections()
+            }
+        }
+    }
+
+    nonisolated private func updateVideoConnections() {
+        // Viewfinder stays portrait-locked to match the portrait UI shell using the active sensor's exact
+        // portrait angle from AVCaptureDevice.RotationCoordinator (90° on iPhone 16 & below / back lenses;
+        // 0° on iPhone 17+ front square sensor).
+        let portraitAngle = portraitBaseAngleBox.withLock { $0 }
+        if let conn = videoOutput.connection(with: .video) {
+            if conn.isVideoRotationAngleSupported(portraitAngle) {
+                conn.videoRotationAngle = portraitAngle
+            }
+            if conn.isVideoMirroringSupported {
+                conn.isVideoMirrored = sessionIsFrontCamera
+            }
         }
         _ = applyPhotoOrientation(override: nil)
     }
@@ -987,12 +1096,15 @@ final class CameraEngine: NSObject, ObservableObject {
     @discardableResult
     nonisolated private func applyPhotoOrientation(override: DeviceCaptureOrientation? = nil) -> DeviceCaptureOrientation {
         let orient = override ?? orientationBox.withLock { $0 }
+        let portraitAngle = portraitBaseAngleBox.withLock { $0 }
         if let pConn = photoOutput.connection(with: .video) {
-            let angle = orient.photoRotationAngle(isFrontCamera: sessionIsFrontCamera)
+            let angle = orient.photoRotationAngle(isFrontCamera: sessionIsFrontCamera, portraitBaseAngle: portraitAngle)
             if pConn.isVideoRotationAngleSupported(angle) {
                 pConn.videoRotationAngle = angle
             }
-            pConn.isVideoMirrored = sessionIsFrontCamera
+            if pConn.isVideoMirroringSupported {
+                pConn.isVideoMirrored = sessionIsFrontCamera
+            }
         }
         return orient
     }
@@ -1185,17 +1297,34 @@ final class CameraEngine: NSObject, ObservableObject {
 
         activePhysicalKind = kind
         if currentDevice?.uniqueID != targetDev.uniqueID {
+            if let cachedAngle = devicePortraitAngleCache.withLock({ $0[targetDev.uniqueID] }) {
+                portraitBaseAngleBox.withLock { $0 = cachedAngle }
+            }
             session.beginConfiguration()
             if let old = videoInput { session.removeInput(old) }
             if let newIn = try? AVCaptureDeviceInput(device: targetDev), session.canAddInput(newIn) {
                 session.addInput(newIn)
                 videoInput = newIn
                 currentDevice = targetDev
+                activeDeviceIDBox.withLock { $0 = targetDev.uniqueID }
             }
             configurePhotoOutputCapabilities(for: targetDev)
             updateVideoConnections()
             session.commitConfiguration()
             installSubjectAreaObserver(for: targetDev)
+            let devRef = targetDev
+            onMainAsync { [weak self] in
+                guard let self = self else { return }
+                let prev = self.portraitBaseAngleBox.withLock { $0 }
+                let next = self.installRotationCoordinator(for: devRef)
+                if prev != next {
+                    let expectedID = devRef.uniqueID
+                    self.sessionQueue.async { [weak self] in
+                        guard let self = self, self.currentDevice?.uniqueID == expectedID else { return }
+                        self.updateVideoConnections()
+                    }
+                }
+            }
         }
 
         configureContinuousAutoFocus(on: targetDev, zoomFactor: localZoom)
@@ -1273,13 +1402,16 @@ final class CameraEngine: NSObject, ObservableObject {
 
     // MARK: - Focus & Exposure: Accurate Aspect-Fill + 90° Sensor Mapping, KVO Hardware Lock & Continuous AF-C
 
-    /// Converts a touch point in the portrait viewfinder (which aspect-fills the 3:4 camera buffer)
-    /// into native `AVCaptureDevice` landscape-right sensor coordinates `[0,1]x[0,1]`.
+    /// Converts a touch point in the portrait viewfinder (which aspect-fills the camera buffer)
+    /// into native `AVCaptureDevice` unrotated sensor coordinates `[0,1]x[0,1]`, accounting for
+    /// both horizontal front-camera mirroring and the sensor's `portraitBaseAngle` (0° on iPhone 17+
+    /// front square sensor; 90° on legacy landscape-mounted sensors).
     nonisolated static func convertViewfinderPointToSensorPoint(
         point: CGPoint,
         viewSize: CGSize,
         frameAspect: CGFloat,
-        isFrontCamera: Bool
+        isFrontCamera: Bool,
+        portraitBaseAngle: CGFloat = 90
     ) -> CGPoint {
         let vw = max(1.0, viewSize.width)
         let vh = max(1.0, viewSize.height)
@@ -1302,11 +1434,28 @@ final class CameraEngine: NSObject, ObservableObject {
             vFrame = v
         }
 
-        // Convert upright portrait frame (videoRotationAngle = 90 CW) to landscape-right sensor coordinates:
-        // Back camera: portrait top (v=0) -> sensor x=0; portrait left (u=0) -> sensor y=1
-        // Front camera (mirrored horizontally): portrait left (u=0) -> sensor y=0
-        let sx = max(0.02, min(0.98, vFrame))
-        let sy = max(0.02, min(0.98, isFrontCamera ? uFrame : (1.0 - uFrame)))
+        // Undo horizontal mirroring on front camera, then invert the CW portraitBaseAngle rotation:
+        let uUnmirrored = isFrontCamera ? (1.0 - uFrame) : uFrame
+        let snapped = (Int((portraitBaseAngle / 90.0).rounded()) * 90) % 360
+        let normAngle = snapped < 0 ? snapped + 360 : snapped
+        let rawSX: CGFloat
+        let rawSY: CGFloat
+        switch normAngle {
+        case 0:
+            rawSX = uUnmirrored
+            rawSY = vFrame
+        case 180:
+            rawSX = 1.0 - uUnmirrored
+            rawSY = 1.0 - vFrame
+        case 270:
+            rawSX = 1.0 - vFrame
+            rawSY = uUnmirrored
+        default: // 90° CW (legacy iPhone 16 & below / all back sensors)
+            rawSX = vFrame
+            rawSY = 1.0 - uUnmirrored
+        }
+        let sx = max(0.02, min(0.98, rawSX))
+        let sy = max(0.02, min(0.98, rawSY))
         return CGPoint(x: sx, y: sy)
     }
 
@@ -1384,7 +1533,8 @@ final class CameraEngine: NSObject, ObservableObject {
             point: viewPoint,
             viewSize: viewSize,
             frameAspect: fAspect,
-            isFrontCamera: isFrontCamera
+            isFrontCamera: isFrontCamera,
+            portraitBaseAngle: portraitBaseAngleBox.withLock { $0 }
         )
 
         let updateUI = {
@@ -1449,7 +1599,8 @@ final class CameraEngine: NSObject, ObservableObject {
             point: viewPoint,
             viewSize: viewSize,
             frameAspect: fAspect,
-            isFrontCamera: isFrontCamera
+            isFrontCamera: isFrontCamera,
+            portraitBaseAngle: portraitBaseAngleBox.withLock { $0 }
         )
 
         // Update UI lock flag synchronously on MainThread so a trailing tap can never undo the lock (C-T2)!

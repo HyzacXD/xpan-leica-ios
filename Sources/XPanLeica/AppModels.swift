@@ -70,16 +70,21 @@ enum DeviceCaptureOrientation: Int, Equatable, Sendable {
     }
 
     /// Hardware `AVCaptureConnection.videoRotationAngle` for `photoOutput` so JPEG & DNG save right-side-up.
-    func photoRotationAngle(isFrontCamera: Bool) -> CGFloat {
+    /// `portraitBaseAngle` comes from `AVCaptureDevice.RotationCoordinator` (90° on legacy landscape sensors /
+    /// iPhone 16 & below / back cameras; 0° on iPhone 17+ front square sensor).
+    func photoRotationAngle(isFrontCamera: Bool, portraitBaseAngle: CGFloat = 90) -> CGFloat {
+        let delta: CGFloat
         switch self {
-        case .portrait: return 90
-        case .portraitUpsideDown: return 270
-        case .landscapeLeft: return isFrontCamera ? 180 : 0
-        case .landscapeRight: return isFrontCamera ? 0 : 180
+        case .portrait:           delta = 0
+        case .portraitUpsideDown: delta = 180
+        case .landscapeLeft:      delta = isFrontCamera ? 90 : 270
+        case .landscapeRight:     delta = isFrontCamera ? 270 : 90
         }
+        let angle = (portraitBaseAngle + delta).truncatingRemainder(dividingBy: 360)
+        return angle < 0 ? angle + 360 : angle
     }
 
-    /// Maps a portrait-locked `videoOutput` CIImage (videoRotationAngle = 90) into gravity-upright orientation.
+    /// Maps a portrait-locked `videoOutput` CIImage into gravity-upright orientation.
     var videoBufferToUprightOrientation: CGImagePropertyOrientation {
         switch self {
         case .portrait: return .up
