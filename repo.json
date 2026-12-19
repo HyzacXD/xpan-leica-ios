@@ -20,12 +20,21 @@
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "1.7.1-beta1",
-      "versionDate": "2026-12-18T14:58:05Z",
-      "versionDescription": "What's New in v1.7.1-beta1 (Build 13)\n\n1. Native Long Exposure Mode Submenu\n• Collapsed into a pop-up menu: Replaced the top horizontal Long Exposure scroll bar with a native iOS pop-up Menu listing all 6 Ambilight Long Exposure modes (Neon Trails, Silky Water, Light Painting, Star Trails, Moving Crowd, Starry Sky) for instant, reliable 1-tap selection.\n• Centered lens-bar layout: In Long Exposure mode, the zoom stops, macro/UW, and flip camera shift neatly left with the Long Exposure mode pill placed directly to the right of the flip camera button so the full row stays centered.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.7.1-beta1/XPan-Leica-iOS-1.7.1-beta1.ipa",
-      "size": 32574276,
+      "version": "1.8.0-beta2",
+      "versionDate": "2026-12-19T08:23:04Z",
+      "versionDescription": "What's New in v1.8.0-beta2 (Build 15)\n\n1. SOTA Multi-Scale Metal GPU Denoiser & Corner-Cast Fix\n• 6-Pass Single-CommandBuffer GPU Pipeline (IroSotaDenoiser): Runs Variance-Stabilized (Anscombe) Threadgroup-SRAM 7×7×3×3 Patch Non-Local Means on luma, 3-Scale À-Trous B3-Spline BayesShrink Wavelet shrinkage, and a Luma-Guided Joint Bilateral Chroma Pyramid (29×29 effective receptive field) in Float16 GPU tile memory for both Night Mode and Long Exposure.\n• Eliminates Greenish Corner Cast: Measures outer dark-corner YCoCg chromatic drift (Cg/Co) directly on each capture, neutralizes legacy green-skewed XML gains in Long Exposure, and anchors Night Mode per-channel black points so shadowed vignette corners stay velvety neutral black while preserving pinpoint stars (Star Trails / Starry Sky) and vibrant neon highlights.\n\n2. Off-Main-Thread Night Mode & Instant Early Stop\n• Zero Main-Thread Stalls: Moved the Night Mode capture loop and CIRAWFilter RAW demosaicing off @MainActor into a detached background task, added a smooth 12 Hz countdown ticker for the 60-tick dial, and paused redundant live Metal viewfinder grading while the opaque Night overlay is displayed.\n• Instant Early-Stop Shutter: Tapping the stop button during Night Mode or Long Exposure now fires immediately on touch-down, skips the -2 EV highlight bracket, cancels the pending slow-shutter await in <1 ms once at least 1 frame is captured, and returns live viewfinder responsiveness right away while stacking finishes in the background queue.\n\n3. Rebranded to Auri & Iro, Streamlined Intro Cutscene & Tone Palette Reset\n• App Rebrand: Renamed display name and in-app surfaces to Auri and replaced all LUNA / LUNA.4I UI branding with Iro (Iro Night, IRO. corner badge, With Iro. mode splash, Auri Lab) while keeping bundle ID and repo compatibility intact.\n• Streamlined Intro Cutscene: Renamed Settings entry to Replay Intro Cutscene, stripped subtext under HOLD TO BEGIN, updated wordmark to Auri., removed DRAG DOWN TO IGNITE, removed the 5 Specialized Engines and LUNA.4I filter pages, cleaned up the Medium Format headline, and removed the format picker so the tour flows straight into the camera.\n• Tone Palette Reset Pill: Added a sleek auto-appearing ↺ Reset capsule inside the top-right corner of the 2D Tone × Color pad (hidden at 0/0, works in both Camera and Photo Lab).",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.8.0-beta2/Auri-iOS-1.8.0-beta2.ipa",
+      "size": 32335665,
       "versions": [
+        {
+          "version": "1.8.0-beta2",
+          "date": "2026-12-19T08:23:04Z",
+          "localizedDescription": "What's New in v1.8.0-beta2 (Build 15)\n\n1. SOTA Multi-Scale Metal GPU Denoiser & Corner-Cast Fix\n• 6-Pass Single-CommandBuffer GPU Pipeline (IroSotaDenoiser): Runs Variance-Stabilized (Anscombe) Threadgroup-SRAM 7×7×3×3 Patch Non-Local Means on luma, 3-Scale À-Trous B3-Spline BayesShrink Wavelet shrinkage, and a Luma-Guided Joint Bilateral Chroma Pyramid (29×29 effective receptive field) in Float16 GPU tile memory for both Night Mode and Long Exposure.\n• Eliminates Greenish Corner Cast: Measures outer dark-corner YCoCg chromatic drift (Cg/Co) directly on each capture, neutralizes legacy green-skewed XML gains in Long Exposure, and anchors Night Mode per-channel black points so shadowed vignette corners stay velvety neutral black while preserving pinpoint stars (Star Trails / Starry Sky) and vibrant neon highlights.\n\n2. Off-Main-Thread Night Mode & Instant Early Stop\n• Zero Main-Thread Stalls: Moved the Night Mode capture loop and CIRAWFilter RAW demosaicing off @MainActor into a detached background task, added a smooth 12 Hz countdown ticker for the 60-tick dial, and paused redundant live Metal viewfinder grading while the opaque Night overlay is displayed.\n• Instant Early-Stop Shutter: Tapping the stop button during Night Mode or Long Exposure now fires immediately on touch-down, skips the -2 EV highlight bracket, cancels the pending slow-shutter await in <1 ms once at least 1 frame is captured, and returns live viewfinder responsiveness right away while stacking finishes in the background queue.\n\n3. Rebranded to Auri & Iro, Streamlined Intro Cutscene & Tone Palette Reset\n• App Rebrand: Renamed display name and in-app surfaces to Auri and replaced all LUNA / LUNA.4I UI branding with Iro (Iro Night, IRO. corner badge, With Iro. mode splash, Auri Lab) while keeping bundle ID and repo compatibility intact.\n• Streamlined Intro Cutscene: Renamed Settings entry to Replay Intro Cutscene, stripped subtext under HOLD TO BEGIN, updated wordmark to Auri., removed DRAG DOWN TO IGNITE, removed the 5 Specialized Engines and LUNA.4I filter pages, cleaned up the Medium Format headline, and removed the format picker so the tour flows straight into the camera.\n• Tone Palette Reset Pill: Added a sleek auto-appearing ↺ Reset capsule inside the top-right corner of the 2D Tone × Color pad (hidden at 0/0, works in both Camera and Photo Lab).",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.8.0-beta2/Auri-iOS-1.8.0-beta2.ipa",
+          "size": 32335665,
+          "minOSVersion": "17.0",
+          "buildVersion": "15"
+        },
         {
           "version": "1.7.1-beta1",
           "date": "2026-12-18T14:58:05Z",
@@ -130,6 +139,16 @@
   ],
   "news": [
     {
+      "title": "Auri iOS v1.8.0-beta2 (Build 15)",
+      "identifier": "xpan-leica-release-v1.8.0-beta2",
+      "caption": "SOTA Multi-Scale Metal GPU Denoiser & Corner-Cast Fix • Off-Main-Thread Night Mode & Instant Early Stop • Rebranded to Auri & Iro, Streamlined Intro Cutscene & Tone Palette Reset",
+      "tintColor": "#E30613",
+      "date": "2026-12-19T08:23:04Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.8.0-beta2",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "XPan Leica iOS v1.7.1-beta1 (Build 13)",
       "identifier": "xpan-leica-release-v1.7.1-beta1",
       "caption": "Native Long Exposure Mode Submenu",
@@ -137,7 +156,7 @@
       "date": "2026-12-18T14:58:05Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.7.1-beta1",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "XPan Leica iOS v1.7.0 (Build 12)",
@@ -166,16 +185,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-15T17:27:57Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.6.0",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "XPan Leica iOS v1.5.3 (Build 9)",
-      "identifier": "xpan-leica-release-v1.5.3",
-      "caption": "Fixed Default Capture Animation Blocking Framing • Fixed Weird Flipped / Inverted Overlay During Burst Mode • Feather Repository Tip for Older Versions",
-      "tintColor": "#E30613",
-      "date": "2026-12-14T15:32:02Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.5.3",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
