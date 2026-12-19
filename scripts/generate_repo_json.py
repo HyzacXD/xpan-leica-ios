@@ -145,7 +145,7 @@ def summarize_caption(raw_body: str, cleaned_notes: str, max_len: int = 220) -> 
 def build_repo_json() -> dict[str, Any]:
     bundle_id = read_bundle_id()
     plist = read_info_plist()
-    app_name = str(plist.get("CFBundleDisplayName") or "XPan Leica")
+    app_name = str(plist.get("CFBundleDisplayName") or "Auri")
     icon_url = raw_url("Resources/AppIcon.png")
     repo_url = f"https://github.com/{REPO_OWNER}/{REPO_NAME}"
 
@@ -218,7 +218,7 @@ def build_repo_json() -> dict[str, Any]:
         "Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure "
         "Authentic Lighting, OIS Homography Night Mode stacking, Smart Long Exposure, "
         "48MP Ultra Pixel, background burst/processing queue, 251 curated LUTs & looks, and 24 Leica & XPan frames.\n\n"
-        "Tip: To download or downgrade to an older version in Feather, tap XPan Leica → "
+        f"Tip: To download or downgrade to an older version in Feather, tap {app_name} → "
         "scroll to What's New → Version History → long-press any version and tap Download."
     )
 
@@ -245,11 +245,11 @@ def build_repo_json() -> dict[str, Any]:
     }
 
     return {
-        "name": "XPan Leica Repository",
+        "name": f"{app_name} Repository",
         "identifier": "com.xpanleica.repo",
-        "subtitle": "Official XPan Leica iOS Releases",
+        "subtitle": f"Official {app_name} iOS Releases",
         "description": (
-            "Official Feather, AltStore, and SideStore source for XPan Leica iOS. "
+            f"Official Feather, AltStore, and SideStore source for {app_name} iOS. "
             "Automatically updated from GitHub Releases for effortless signing and updates."
         ),
         "iconURL": icon_url,

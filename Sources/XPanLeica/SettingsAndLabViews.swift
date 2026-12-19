@@ -127,11 +127,11 @@ struct SettingsView: View {
                     Button {
                         onReplayIntro()
                     } label: {
-                        Label("Replay Vertical Intro Cutscene", systemImage: "play.circle.fill")
+                        Label("Replay Intro Cutscene", systemImage: "play.circle.fill")
                             .foregroundColor(XPanTheme.orange)
                     }
 
-                    DisclosureGroup("Camera & LUNA.4I Capabilities", isExpanded: $showHardwareReport) {
+                    DisclosureGroup("Camera & Iro Capabilities", isExpanded: $showHardwareReport) {
                         Text(camera.hardwareReport())
                             .font(.system(size: 11.5, design: .monospaced))
                             .foregroundColor(.gray)
@@ -360,7 +360,7 @@ struct PhotoLabView: View {
                             Image(systemName: "photo.stack")
                                 .font(.system(size: 40))
                                 .foregroundColor(XPanTheme.orange)
-                            Text("Open a photo to grade with 251 LUTs, LUNA.4I & 24 Frames")
+                            Text("Open a photo to grade with 251 LUTs, Iro & 24 Frames")
                                 .font(.system(size: 13))
                                 .foregroundColor(.gray)
                                 .multilineTextAlignment(.center)
@@ -406,7 +406,7 @@ struct PhotoLabView: View {
                 .background(Color(red: 0.08, green: 0.08, blue: 0.095))
             }
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle("XPan Leica Lab")
+            .navigationTitle("Auri Lab")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -466,7 +466,7 @@ struct PhotoLabView: View {
                 }
             }
             .onChange(of: params) { _, _ in schedulePreview() }
-            .alert("XPan Leica Lab", isPresented: Binding(get: { alertMsg != nil }, set: { if !$0 { alertMsg = nil } })) {
+            .alert("Auri Lab", isPresented: Binding(get: { alertMsg != nil }, set: { if !$0 { alertMsg = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(alertMsg ?? "")

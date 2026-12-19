@@ -8,10 +8,8 @@ struct VerticalLaunchIntroView: View {
     private enum Stage {
         case holdStart
         case logoSuck
-        case freeDrag
         case waveGreeting
         case featureTour
-        case modePicker
     }
 
     @State private var stage: Stage = .holdStart
@@ -28,14 +26,7 @@ struct VerticalLaunchIntroView: View {
     @State private var logoTimer: Timer?
     @State private var suckSoundPlayed = false
 
-    // Stage 2: Free-Drag Red Dot
-    @State private var dotPos: CGPoint = .zero
-    @State private var dotInitialized = false
-    @State private var isDraggingDot = false
-    @State private var inTriggerZone = false
-    @State private var idlePulse: CGFloat = 0
-
-    // Stage 3: Launch, Drop, Misty Wave, Floating Gallery & Greeting
+    // Stage 2: Launch, Drop, Misty Wave, Floating Gallery & Greeting
     @State private var waveTime: Double = 0
     @State private var waveTimer: Timer?
     @State private var dropOrigin: CGPoint = .zero
@@ -55,44 +46,35 @@ struct VerticalLaunchIntroView: View {
                     holdStartStage(w: w, h: h)
                 case .logoSuck:
                     logoSuckStage(w: w, h: h)
-                case .freeDrag:
-                    freeDragStage(w: w, h: h)
                 case .waveGreeting:
                     waveGreetingStage(w: w, h: h)
                 case .featureTour:
                     VerticalFeatureTourView {
-                        withAnimation(.easeInOut(duration: 0.35)) {
-                            stage = .modePicker
-                        }
+                        finishWithBody(AppSettings.shared.body)
                     }
                     .transition(.opacity)
-                case .modePicker:
-                    verticalModePickerStage(w: w, h: h)
-                        .transition(.opacity)
                 }
 
                 // Clean top-right Skip button on intro stages
-                if stage != .modePicker {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Button {
-                                cleanupTimers()
-                                finishWithBody(AppSettings.shared.body)
-                            } label: {
-                                Text("Skip")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(.white.opacity(0.55))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 7)
-                                    .background(Color.white.opacity(0.08))
-                                    .clipShape(Capsule())
-                            }
-                            .padding(.top, max(geo.safeAreaInsets.top, 14) + 6)
-                            .padding(.trailing, 18)
-                        }
+                VStack {
+                    HStack {
                         Spacer()
+                        Button {
+                            cleanupTimers()
+                            finishWithBody(AppSettings.shared.body)
+                        } label: {
+                            Text("Skip")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.55))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.08))
+                                .clipShape(Capsule())
+                        }
+                        .padding(.top, max(geo.safeAreaInsets.top, 14) + 6)
+                        .padding(.trailing, 18)
                     }
+                    Spacer()
                 }
 
                 if fadeToCamera {
@@ -161,7 +143,7 @@ struct VerticalLaunchIntroView: View {
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { _ in
-                                if !isHolding { beginHold() }
+                                if !isHolding { beginHold(w: w, h: h) }
                             }
                             .onEnded { _ in
                                 cancelHold()
@@ -169,21 +151,15 @@ struct VerticalLaunchIntroView: View {
                     )
             }
 
-            VStack(spacing: 6) {
-                Text("HOLD TO BEGIN")
-                    .font(.system(size: 13, weight: .bold))
-                    .tracking(2.8)
-                    .foregroundColor(.white.opacity(0.86))
-                Text("XPAN LEICA · LUNA.4I")
-                    .font(.system(size: 11, weight: .medium))
-                    .tracking(2.2)
-                    .foregroundColor(.white.opacity(0.42))
-            }
+            Text("HOLD TO BEGIN")
+                .font(.system(size: 13, weight: .bold))
+                .tracking(2.8)
+                .foregroundColor(.white.opacity(0.86))
             Spacer()
         }
     }
 
-    private func beginHold() {
+    private func beginHold(w: CGFloat, h: CGFloat) {
         isHolding = true
         AudioHapticsEngine.shared.playHoldPress()
         holdTimer?.invalidate()
@@ -195,7 +171,7 @@ struct VerticalLaunchIntroView: View {
                 timer.invalidate()
                 holdTimer = nil
                 AudioHapticsEngine.shared.playHoldComplete()
-                startLogoSuckStage()
+                startLogoSuckStage(w: w, h: h)
             }
         }
     }
@@ -209,206 +185,84 @@ struct VerticalLaunchIntroView: View {
         }
     }
 
-    // MARK: - Stage 1: "XPan Leica." Logo Bloom & Magnetic Letter Suck (0.00s - 1.95s)
+    // MARK: - Stage 1: "Auri." Logo Bloom & Magnetic Letter Suck (0.00s - 1.88s)
 
-    private func startLogoSuckStage() {
+    private func startLogoSuckStage(w: CGFloat, h: CGFloat) {
         logoTime = 0
         suckSoundPlayed = false
         stage = .logoSuck
         AudioHapticsEngine.shared.playLogoBloom()
+        let fontSize = min(w * 0.14, 52.0)
         let start = CFAbsoluteTimeGetCurrent()
         logoTimer?.invalidate()
         logoTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { timer in
             let t = CFAbsoluteTimeGetCurrent() - start
             logoTime = t
-            if t >= 1.22 && !suckSoundPlayed {
+            if t >= 1.18 && !suckSoundPlayed {
                 suckSoundPlayed = true
                 AudioHapticsEngine.shared.playIntroLetterSuck()
             }
-            if t >= 2.02 {
+            if t >= 1.88 {
                 timer.invalidate()
                 logoTimer = nil
-                dotInitialized = false
-                stage = .freeDrag
+                startWaveGreetingStage(from: CGPoint(x: w / 2 + fontSize * 0.85, y: h / 2 + fontSize * 0.20))
             }
         }
     }
 
     private func logoSuckStage(w: CGFloat, h: CGFloat) -> some View {
-        let letters = Array("XPan Leica")
+        let letters = Array("Auri")
         let t = logoTime
         let bloomAlpha = smoothstep(0.05, 0.78, t)
         let bloomScale = 0.94 + 0.06 * bloomAlpha
-        let colorMorph = smoothstep(0.85, 1.24, t)
-        let dotPulse = t >= 1.22 ? (1.0 + 0.38 * sin(min(1.0, (t - 1.22) / 0.75) * .pi)) : 1.0
-        let fontSize = min(w * 0.112, 44.0)
+        let colorMorph = smoothstep(0.82, 1.20, t)
+        let dotPulse = t >= 1.18 ? (1.0 + 0.38 * sin(min(1.0, (t - 1.18) / 0.68) * .pi)) : 1.0
+        let fontSize = min(w * 0.14, 52.0)
         let dotSize = fontSize * 0.24
 
-        return ZStack {
-            // Subtle red dot glow building during suck
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [XPanTheme.introRed.opacity(0.45 * smoothstep(1.20, 1.85, t)), .clear],
-                        center: .center,
-                        startRadius: 2,
-                        endRadius: 90
-                    )
+        return HStack(spacing: 1) {
+            ForEach(Array(letters.enumerated()), id: \.offset) { idx, ch in
+                let revIdx = letters.count - 1 - idx
+                let suckStart = 1.18 + Double(revIdx) * 0.075
+                let sp = max(0, min(1, (t - suckStart) / 0.40))
+                let pull = sp * sp
+                let charColor = Color(
+                    red: 1.0 - (1.0 - 0.91) * colorMorph,
+                    green: 1.0 - (1.0 - 0.157) * colorMorph,
+                    blue: 1.0 - (1.0 - 0.157) * colorMorph
                 )
-                .frame(width: 180, height: 180)
-                .offset(x: fontSize * 2.55)
-
-            HStack(spacing: 1) {
-                ForEach(Array(letters.enumerated()), id: \.offset) { idx, ch in
-                    let revIdx = letters.count - 1 - idx
-                    let suckStart = 1.22 + Double(revIdx) * 0.045
-                    let sp = max(0, min(1, (t - suckStart) / 0.40))
-                    let pull = sp * sp
-                    let charColor = Color(
-                        red: 1.0 - (1.0 - 0.91) * colorMorph,
-                        green: 1.0 - (1.0 - 0.157) * colorMorph,
-                        blue: 1.0 - (1.0 - 0.157) * colorMorph
-                    )
-                    Text(String(ch))
-                        .font(.system(size: fontSize, weight: .bold))
-                        .foregroundColor(charColor)
-                        .scaleEffect(max(0.06, 1.0 - 0.92 * pull))
-                        .opacity(bloomAlpha * (1.0 - pull))
-                        .offset(x: pull * CGFloat(revIdx + 1) * (fontSize * 0.56))
-                }
-
-                // Signature red dot
-                Circle()
-                    .fill(XPanTheme.introRed)
-                    .frame(width: dotSize, height: dotSize)
-                    .scaleEffect(dotPulse)
-                    .opacity(bloomAlpha)
-                    .offset(y: fontSize * 0.24)
+                Text(String(ch))
+                    .font(.system(size: fontSize, weight: .bold))
+                    .foregroundColor(charColor)
+                    .scaleEffect(max(0.06, 1.0 - 0.92 * pull))
+                    .opacity(bloomAlpha * (1.0 - pull))
+                    .offset(x: pull * CGFloat(revIdx + 1) * (fontSize * 0.56))
             }
-            .scaleEffect(bloomScale)
+
+            // Signature red dot with centered glow building during suck
+            Circle()
+                .fill(XPanTheme.introRed)
+                .frame(width: dotSize, height: dotSize)
+                .scaleEffect(dotPulse)
+                .background(
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [XPanTheme.introRed.opacity(0.45 * smoothstep(1.16, 1.78, t)), .clear],
+                                center: .center,
+                                startRadius: 2,
+                                endRadius: 90
+                            )
+                        )
+                        .frame(width: 180, height: 180)
+                )
+                .opacity(bloomAlpha)
+                .offset(y: fontSize * 0.24)
         }
+        .scaleEffect(bloomScale)
     }
 
-    // MARK: - Stage 2: Interactive Free-Drag Red Dot (Portrait Bottom Trigger Zone)
-
-    private func freeDragStage(w: CGFloat, h: CGFloat) -> some View {
-        let center = CGPoint(x: w / 2, y: h * 0.48)
-        let dotR = min(w, h) * 0.056
-        let pos = dotInitialized ? dotPos : center
-        let proximity = max(0, min(1, (pos.y - h * 0.56) / (h * 0.24)))
-
-        return ZStack {
-            // Bottom-center warm amber-gold-to-red trigger bloom
-            if proximity > 0.01 {
-                Ellipse()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color(red: 1.0, green: 0.886, blue: 0.494).opacity(0.65 * proximity),
-                                Color(red: 1.0, green: 0.420, blue: 0.157).opacity(0.45 * proximity),
-                                XPanTheme.introRed.opacity(0.25 * proximity),
-                                .clear
-                            ],
-                            center: .center,
-                            startRadius: 6,
-                            endRadius: w * 0.55
-                        )
-                    )
-                    .frame(width: w * 1.1, height: h * 0.34)
-                    .position(x: w / 2, y: h * 0.96)
-
-                // Luminous bottom edge bar
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [.clear, Color(red: 1.0, green: 0.88, blue: 0.50), .white, Color(red: 1.0, green: 0.88, blue: 0.50), .clear],
-                            startPoint: .leading, endPoint: .trailing
-                        )
-                    )
-                    .frame(width: w * (0.35 + 0.35 * proximity), height: 5)
-                    .position(x: w / 2, y: h - 10)
-                    .opacity(Double(proximity))
-            }
-
-            // Idle concentric coral rings + 4 directional chevrons around center dot
-            if !isDraggingDot {
-                ZStack {
-                    ForEach(0..<2, id: \.self) { ring in
-                        Circle()
-                            .stroke(Color(red: 1.0, green: 0.42, blue: 0.34).opacity(0.45 * (1.0 - idlePulse)), lineWidth: 1.5)
-                            .frame(width: dotR * 2.2 + CGFloat(ring) * 26 + idlePulse * 54,
-                                   height: dotR * 2.2 + CGFloat(ring) * 26 + idlePulse * 54)
-                    }
-                    // Downward chevron cue
-                    VStack(spacing: 4) {
-                        Image(systemName: "chevron.down")
-                        Image(systemName: "chevron.down")
-                            .opacity(0.55)
-                    }
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(.white.opacity(0.55))
-                    .offset(y: dotR + 36 + idlePulse * 8)
-
-                    Text("DRAG DOWN TO IGNITE")
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(2.4)
-                        .foregroundColor(.white.opacity(0.48))
-                        .offset(y: dotR + 82)
-                }
-                .position(center)
-            }
-
-            // Interactive glowing red orb
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [Color(red: 1.0, green: 0.45, blue: 0.36), XPanTheme.introRed],
-                        center: UnitPoint(x: 0.35, y: 0.35),
-                        startRadius: 2,
-                        endRadius: dotR * 1.15
-                    )
-                )
-                .frame(width: dotR * 2, height: dotR * 2)
-                .shadow(color: XPanTheme.introRed.opacity(0.75), radius: inTriggerZone ? 28 : 16)
-                .scaleEffect(inTriggerZone ? 1.18 : (isDraggingDot ? 1.08 : 1.0))
-                .position(pos)
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { val in
-                            isDraggingDot = true
-                            dotInitialized = true
-                            dotPos = val.location
-                            let nowIn = abs(val.location.x - w / 2) <= w * 0.30 && val.location.y >= h * 0.72
-                            if nowIn && !inTriggerZone {
-                                AudioHapticsEngine.shared.hapticMedium()
-                            }
-                            inTriggerZone = nowIn
-                        }
-                        .onEnded { val in
-                            isDraggingDot = false
-                            let triggered = abs(val.location.x - w / 2) <= w * 0.30 && val.location.y >= h * 0.72
-                            if triggered {
-                                startWaveGreetingStage(from: val.location)
-                            } else {
-                                inTriggerZone = false
-                                withAnimation(.spring(response: 0.38, dampingFraction: 0.68)) {
-                                    dotPos = center
-                                }
-                            }
-                        }
-                )
-        }
-        .onAppear {
-            dotPos = center
-            dotInitialized = true
-            idlePulse = 0
-            withAnimation(.easeOut(duration: 1.35).repeatForever(autoreverses: false)) {
-                idlePulse = 1.0
-            }
-        }
-    }
-
-    // MARK: - Stage 3: Drop Impact, Misty Warm Wave, Portrait Floating Gallery & Greeting
+    // MARK: - Stage 2: Drop Impact, Misty Warm Wave, Portrait Floating Gallery & Greeting
 
     private func startWaveGreetingStage(from origin: CGPoint) {
         dropOrigin = origin
@@ -435,6 +289,8 @@ struct VerticalLaunchIntroView: View {
     private func waveGreetingStage(w: CGFloat, h: CGFloat) -> some View {
         let lt = waveTime
         let dotR = min(w, h) * 0.056
+        let startDotR = min(w * 0.14, 52.0) * 0.12
+        let currentDotR = lt < 0.34 ? (startDotR + (dotR - startDotR) * CGFloat(lt / 0.34)) : dotR
 
         // Launch (0..0.34) -> Apex Hang (0.34..0.46) -> Gravity Drop (0.46..0.72)
         let dotY: CGFloat
@@ -512,7 +368,7 @@ struct VerticalLaunchIntroView: View {
             if dotAlpha > 0.01 {
                 Circle()
                     .fill(XPanTheme.introRed)
-                    .frame(width: dotR * 2, height: dotR * 2)
+                    .frame(width: currentDotR * 2, height: currentDotR * 2)
                     .shadow(color: XPanTheme.introRed.opacity(0.8), radius: 18)
                     .position(x: dotX, y: dotY)
                     .opacity(dotAlpha)
@@ -532,7 +388,7 @@ struct VerticalLaunchIntroView: View {
                 .opacity(greetingAlpha)
                 .offset(y: (1.0 - greetingAlpha) * 24)
 
-                Text("65:24 Cinema Panorama · 250+ Looks · LUNA.4I")
+                Text("65:24 Cinema Panorama · 250+ Looks")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.white.opacity(0.62))
                     .multilineTextAlignment(.center)
@@ -606,88 +462,8 @@ struct VerticalLaunchIntroView: View {
         }
     }
 
-    // MARK: - Stage 5: Vertical Mode Picker (Stacked XPan 65:24 & Photo 4:3)
-
-    private func verticalModePickerStage(w: CGFloat, h: CGFloat) -> some View {
-        VStack(spacing: 20) {
-            Spacer()
-            VStack(spacing: 8) {
-                Text("CHOOSE YOUR FORMAT")
-                    .font(.system(size: 12, weight: .bold))
-                    .tracking(2.8)
-                    .foregroundColor(XPanTheme.orange)
-                Text("Select Starting Body")
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundColor(.white)
-                Text("You can switch instantly anytime from the top pill.")
-                    .font(.system(size: 13))
-                    .foregroundColor(.white.opacity(0.56))
-            }
-            .padding(.bottom, 8)
-
-            // Vertically stacked mode cards (portrait-first!)
-            modeCard(
-                title: "XPan 65:24",
-                subtitle: "Cinematic ultra-wide film panorama",
-                imageName: "cam_xpan.png",
-                accent: XPanTheme.orange
-            ) {
-                AudioHapticsEngine.shared.playModeSelect()
-                finishWithBody(.xpan)
-            }
-
-            modeCard(
-                title: "Photo 4:3",
-                subtitle: "Medium-format vertical GCam viewfinder",
-                imageName: "cam_x2d.png",
-                accent: XPanTheme.leicaRed
-            ) {
-                AudioHapticsEngine.shared.playModeSelect()
-                finishWithBody(.photo43)
-            }
-
-            Spacer()
-        }
-        .padding(.horizontal, 24)
-    }
-
-    private func modeCard(title: String, subtitle: String, imageName: String, accent: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 16) {
-                if let img = BundledMedia.image(imageName) {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 112, height: 78)
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title)
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(.white)
-                    Text(subtitle)
-                        .font(.system(size: 12.5))
-                        .foregroundColor(.white.opacity(0.62))
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer()
-                Image(systemName: "chevron.right.circle.fill")
-                    .font(.system(size: 22))
-                    .foregroundColor(accent)
-            }
-            .padding(18)
-            .background(
-                RoundedRectangle(cornerRadius: 22)
-                    .fill(Color(white: 0.11))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22)
-                            .stroke(accent.opacity(0.45), lineWidth: 1.2)
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
     private func finishWithBody(_ chosen: CaptureBody) {
+        guard !fadeToCamera else { return }
         cleanupTimers()
         AudioHapticsEngine.shared.playClosingChord()
         withAnimation(.easeIn(duration: 0.28)) {
@@ -710,21 +486,13 @@ struct VerticalLaunchIntroView: View {
     }
 }
 
-// MARK: - Vertical 5-Slide Interactive Feature Tour (Portrait-Native)
+// MARK: - 3-Slide Interactive Feature Tour (Portrait-Native)
 
 struct VerticalFeatureTourView: View {
     let onComplete: () -> Void
 
     @State private var slide = 0
-    @State private var aiCardIdx = 0
-    @State private var swipeOffset: CGFloat = 0
-    @State private var hintBounce: CGFloat = 0
-
-    private let aiItems: [(name: String, img: String, desc: String)] = [
-        ("LUNA Cinema", "tour_ai_cinema.jpg", "Deep filmic contrast, sculpted shadows, and optical vignette."),
-        ("LUNA Real Color", "tour_ai_real.jpg", "Faithful color reproduction with intelligent white-balance neutrality."),
-        ("LUNA Vibrant", "tour_ai_vibrant.jpg", "Adaptive scene saturation with natural skin-tone protection.")
-    ]
+    @State private var didComplete = false
 
     var body: some View {
         GeometryReader { geo in
@@ -735,7 +503,7 @@ struct VerticalFeatureTourView: View {
                 VStack(spacing: 0) {
                     // Top progress indicators
                     HStack(spacing: 6) {
-                        ForEach(0..<5, id: \.self) { i in
+                        ForEach(0..<3, id: \.self) { i in
                             Capsule()
                                 .fill(i <= slide ? XPanTheme.introRed : Color.white.opacity(0.20))
                                 .frame(height: 3.5)
@@ -750,9 +518,7 @@ struct VerticalFeatureTourView: View {
                         switch slide {
                         case 0: slide0XPan(w: w)
                         case 1: slide1MediumFormat(w: w)
-                        case 2: slide2CaptureModes()
-                        case 3: slide3LunaAiDeck(w: w)
-                        default: slide4Closing()
+                        default: slide2Closing()
                         }
                     }
                     .transition(.asymmetric(
@@ -763,23 +529,7 @@ struct VerticalFeatureTourView: View {
                     Spacer(minLength: 16)
 
                     // Bottom tap/continue footer
-                    if slide == 3 {
-                        Button {
-                            advanceSlide()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text("Continue")
-                                Image(systemName: "chevron.right")
-                            }
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 34)
-                            .padding(.vertical, 13)
-                            .background(XPanTheme.introRed)
-                            .clipShape(Capsule())
-                        }
-                        .padding(.bottom, max(geo.safeAreaInsets.bottom, 24) + 12)
-                    } else if slide < 4 {
+                    if slide < 2 {
                         Text("TAP ANYWHERE TO CONTINUE")
                             .font(.system(size: 11, weight: .semibold))
                             .tracking(2.2)
@@ -790,20 +540,15 @@ struct VerticalFeatureTourView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                if slide != 3 { advanceSlide() }
-            }
-            .onAppear {
-                withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
-                    hintBounce = 1.0
-                }
+                advanceSlide()
             }
         }
     }
 
     private func advanceSlide() {
-        if slide < 4 {
+        if slide < 2 {
             let next = slide + 1
-            if next == 4 {
+            if next == 2 {
                 AudioHapticsEngine.shared.playClosingChord()
             } else {
                 AudioHapticsEngine.shared.playSlideWhoosh(next)
@@ -811,14 +556,20 @@ struct VerticalFeatureTourView: View {
             withAnimation(.easeInOut(duration: 0.34)) {
                 slide = next
             }
-            if next == 4 {
+            if next == 2 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.3) {
-                    if slide == 4 { onComplete() }
+                    if slide == 2 { completeOnce() }
                 }
             }
         } else {
-            onComplete()
+            completeOnce()
         }
+    }
+
+    private func completeOnce() {
+        guard !didComplete else { return }
+        didComplete = true
+        onComplete()
     }
 
     // Slide 0: XPan 65:24 Cinema Strip
@@ -858,7 +609,7 @@ struct VerticalFeatureTourView: View {
         let pairH = pairW * 1.05
         return VStack(spacing: 20) {
             tourBadge("MEDIUM FORMAT · 4:3", color: XPanTheme.orange)
-            Text("GCam Vertical Control,\nLeica & Hasselblad Soul")
+            Text("Medium Format Depth,\nLeica & Hasselblad Soul")
                 .font(.system(size: 27, weight: .bold))
                 .foregroundColor(.white)
                 .multilineTextAlignment(.center)
@@ -890,182 +641,8 @@ struct VerticalFeatureTourView: View {
         }
     }
 
-    // Slide 2: 5 Capture Modes (Clean Portrait Vertical Stack)
-    private func slide2CaptureModes() -> some View {
-        let modes: [(tag: String, color: Color, title: String, desc: String)] = [
-            ("FAST", Color(red: 1.0, green: 0.69, blue: 0.125), "Zero-Lag Curtain", "Instant hardware capture for decisive street moments."),
-            ("NORMAL", Color(white: 0.90), "LUNA.4I Auto", "EV100 scene tiering with Starlet edge-preserving detail."),
-            ("HQ", XPanTheme.orange, "Multi-Frame Detail", "Aligned burst stack for cleaner shadows and crisp micro-texture."),
-            ("HQ RAW", XPanTheme.introRed, "DNG + Computational", "12/14-bit RAW capture paired with Leica & XPan grading."),
-            ("UP", Color(red: 0.298, green: 0.788, blue: 0.941), "Ultra Pixel + Night", "Super-resolution merge, LUNA Night linear stack & Long Exp.")
-        ]
-
-        return VStack(spacing: 12) {
-            tourBadge("COMPUTATIONAL OPTICS", color: XPanTheme.introRed)
-            Text("5 Specialized Engines")
-                .font(.system(size: 27, weight: .bold))
-                .foregroundColor(.white)
-                .padding(.bottom, 6)
-
-            VStack(spacing: 10) {
-                ForEach(modes, id: \.tag) { m in
-                    HStack(spacing: 14) {
-                        Text(m.tag)
-                            .font(.system(size: 11, weight: .heavy))
-                            .foregroundColor(.black)
-                            .frame(width: 66, height: 26)
-                            .background(m.color)
-                            .clipShape(Capsule())
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(m.title)
-                                .font(.system(size: 14.5, weight: .bold))
-                                .foregroundColor(.white)
-                            Text(m.desc)
-                                .font(.system(size: 12))
-                                .foregroundColor(.white.opacity(0.62))
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .background(
-                        RoundedRectangle(cornerRadius: 15)
-                            .fill(Color(white: 0.11))
-                            .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color.white.opacity(0.08), lineWidth: 1))
-                    )
-                }
-            }
-            .padding(.horizontal, 22)
-        }
-    }
-
-    // Slide 3: LUNA.4I Vertical Layout + Interactive Swipe-Up 3-Card Deck
-    private func slide3LunaAiDeck(w: CGFloat) -> some View {
-        let cardW = min(w * 0.74, 290.0)
-        let cardH = cardW * 0.88
-
-        return VStack(spacing: 14) {
-            // Header
-            HStack(spacing: 0) {
-                Text("LUNA")
-                    .font(.system(size: 28, weight: .black))
-                    .foregroundColor(.white)
-                Text(".")
-                    .font(.system(size: 32, weight: .black))
-                    .foregroundColor(XPanTheme.introRed)
-                Text(" 4I")
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundColor(.white.opacity(0.92))
-            }
-
-            // 3 Interactive Filter Pills
-            HStack(spacing: 8) {
-                ForEach(0..<aiItems.count, id: \.self) { i in
-                    Button {
-                        AudioHapticsEngine.shared.playCardSwipe(i)
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
-                            aiCardIdx = i
-                        }
-                    } label: {
-                        Text(aiItems[i].name.replacingOccurrences(of: "LUNA ", with: ""))
-                            .font(.system(size: 12.5, weight: .bold))
-                            .foregroundColor(aiCardIdx == i ? .white : .white.opacity(0.60))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(aiCardIdx == i ? XPanTheme.introRed : Color.white.opacity(0.10))
-                            .clipShape(Capsule())
-                    }
-                }
-            }
-
-            Text(aiItems[aiCardIdx].desc)
-                .font(.system(size: 13))
-                .foregroundColor(.white.opacity(0.72))
-                .multilineTextAlignment(.center)
-                .frame(height: 36)
-                .padding(.horizontal, 28)
-
-            // Interactive Z-Stacked 3-Card Swipeable Deck
-            ZStack {
-                ForEach(0..<3, id: \.self) { slot in
-                    let idx = (aiCardIdx + (2 - slot)) % 3
-                    let depth = 2 - slot // 0 = front, 1 = mid, 2 = back
-                    let item = aiItems[idx]
-
-                    ZStack(alignment: .bottomLeading) {
-                        if let ui = BundledMedia.image(item.img) {
-                            Image(uiImage: ui)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: cardW, height: cardH)
-                                .clipped()
-                        }
-                        LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
-                        HStack {
-                            Text(item.name.uppercased())
-                                .font(.system(size: 12, weight: .bold))
-                                .tracking(1.4)
-                                .foregroundColor(.white)
-                            Spacer()
-                            Text("\(idx + 1) / 3")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundColor(.white.opacity(0.75))
-                        }
-                        .padding(14)
-                    }
-                    .frame(width: cardW, height: cardH)
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.18), lineWidth: 1))
-                    .scaleEffect(1.0 - CGFloat(depth) * 0.065)
-                    .rotationEffect(.degrees(Double(depth) * 3.0 + (depth == 0 ? Double(swipeOffset) * 0.03 : 0)))
-                    .offset(x: CGFloat(depth) * 14, y: -CGFloat(depth) * 12 + (depth == 0 ? swipeOffset : 0))
-                    .opacity(1.0 - Double(depth) * 0.22)
-                    .shadow(color: .black.opacity(0.55), radius: 14, y: 6)
-                }
-            }
-            .frame(height: cardH + 34)
-            .contentShape(Rectangle())
-            .onTapGesture { cycleAiCard() }
-            .gesture(
-                DragGesture()
-                    .onChanged { val in
-                        if val.translation.height < 0 {
-                            swipeOffset = val.translation.height
-                        }
-                    }
-                    .onEnded { val in
-                        if val.translation.height < -42 {
-                            cycleAiCard()
-                        } else {
-                            withAnimation(.spring()) { swipeOffset = 0 }
-                        }
-                    }
-            )
-
-            // Animated Swipe-Up Cue
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.up.2")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(XPanTheme.introRed)
-                    .offset(y: -4 * hintBounce)
-                Text("Swipe up or tap card to preview")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(.white.opacity(0.55))
-            }
-        }
-    }
-
-    private func cycleAiCard() {
-        let next = (aiCardIdx + 1) % aiItems.count
-        AudioHapticsEngine.shared.playCardSwipe(next)
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-            swipeOffset = 0
-            aiCardIdx = next
-        }
-    }
-
-    // Slide 4: Closing Minimal Black Screen
-    private func slide4Closing() -> some View {
+    // Slide 2: Closing Minimal Black Screen
+    private func slide2Closing() -> some View {
         VStack(spacing: 14) {
             Text("251 Leica, Hasselblad & Film looks.")
                 .font(.system(size: 22, weight: .semibold))
@@ -1098,7 +675,7 @@ struct VerticalFeatureTourView: View {
 
 // MARK: - In-Camera Vertical Cutscene Overlays
 
-/// Vertically stacked Mode Splash ("REAL DETAILS / With LUNA.4I") — never clips in portrait!
+/// Vertically stacked Mode Splash ("REAL DETAILS / With Iro.") — never clips in portrait!
 struct VerticalModeSplashOverlay: View {
     let title: String
 
@@ -1119,15 +696,12 @@ struct VerticalModeSplashOverlay: View {
                         .italic()
                         .foregroundColor(.white.opacity(0.75))
                     HStack(spacing: 0) {
-                        Text("LUNA")
+                        Text("Iro")
                             .font(.system(size: 22, weight: .bold))
                             .foregroundColor(.white)
                         Text(".")
                             .font(.system(size: 24, weight: .black))
                             .foregroundColor(XPanTheme.orange)
-                        Text("4I")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundColor(.white)
                     }
                 }
 

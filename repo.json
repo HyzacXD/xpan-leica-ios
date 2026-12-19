@@ -1,8 +1,8 @@
 {
-  "name": "XPan Leica Repository",
+  "name": "Auri Repository",
   "identifier": "com.xpanleica.repo",
-  "subtitle": "Official XPan Leica iOS Releases",
-  "description": "Official Feather, AltStore, and SideStore source for XPan Leica iOS. Automatically updated from GitHub Releases for effortless signing and updates.",
+  "subtitle": "Official Auri iOS Releases",
+  "description": "Official Feather, AltStore, and SideStore source for Auri iOS. Automatically updated from GitHub Releases for effortless signing and updates.",
   "iconURL": "https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/Resources/AppIcon.png",
   "website": "https://github.com/HyzacXD/xpan-leica-ios",
   "tintColor": "#E30613",
@@ -11,11 +11,11 @@
   ],
   "apps": [
     {
-      "name": "XPan Leica",
+      "name": "Auri",
       "bundleIdentifier": "com.xpanleica.camera",
       "developerName": "HyzacXD",
       "subtitle": "Leica Color Science, XPan 65:24 & Process Zero RAW Camera",
-      "localizedDescription": "Native SwiftUI + Metal camera and photo lab for iPhone (iOS 17+) featuring authentic Leica M9/M3 color science, neural m9_distill GPU pipeline, XPan 65:24 panoramic capture, Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure Authentic Lighting, OIS Homography Night Mode stacking, Smart Long Exposure, 48MP Ultra Pixel, background burst/processing queue, 251 curated LUTs & looks, and 24 Leica & XPan frames.\n\nTip: To download or downgrade to an older version in Feather, tap XPan Leica → scroll to What's New → Version History → long-press any version and tap Download.",
+      "localizedDescription": "Native SwiftUI + Metal camera and photo lab for iPhone (iOS 17+) featuring authentic Leica M9/M3 color science, neural m9_distill GPU pipeline, XPan 65:24 panoramic capture, Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure Authentic Lighting, OIS Homography Night Mode stacking, Smart Long Exposure, 48MP Ultra Pixel, background burst/processing queue, 251 curated LUTs & looks, and 24 Leica & XPan frames.\n\nTip: To download or downgrade to an older version in Feather, tap Auri → scroll to What's New → Version History → long-press any version and tap Download.",
       "iconURL": "https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/Resources/AppIcon.png",
       "tintColor": "#E30613",
       "category": "photo-video",
@@ -120,10 +120,10 @@
       "appPermissions": {
         "entitlements": [],
         "privacy": {
-          "NSCameraUsageDescription": "XPan Leica uses the camera to capture XPan 65:24, 4:3, HQ, RAW, Night, Long Exposure, and Live Art photos.",
-          "NSPhotoLibraryUsageDescription": "XPan Leica reads photos from your library so you can apply Leica, Hasselblad, Film, and LUNA.4I color grading and frames.",
-          "NSPhotoLibraryAddUsageDescription": "XPan Leica saves full-resolution photos, DNG RAW files, and framed prints to your Photos library with EXIF metadata preserved.",
-          "NSMotionUsageDescription": "XPan Leica uses motion sensors for the electronic spirit level, tripod stability detection in LUNA Night, and guided XPan Panorama stitching."
+          "NSCameraUsageDescription": "Auri uses the camera to capture XPan 65:24, 4:3, HQ, RAW, Night, Long Exposure, and Live Art photos.",
+          "NSPhotoLibraryUsageDescription": "Auri reads photos from your library so you can apply Leica, Hasselblad, Film, and Iro color grading and frames.",
+          "NSPhotoLibraryAddUsageDescription": "Auri saves full-resolution photos, DNG RAW files, and framed prints to your Photos library with EXIF metadata preserved.",
+          "NSMotionUsageDescription": "Auri uses motion sensors for the electronic spirit level, tripod stability detection in Iro Night, and guided XPan Panorama stitching."
         }
       }
     }

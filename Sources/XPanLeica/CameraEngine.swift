@@ -1621,7 +1621,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3"
         let bld = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "4"
         var lines: [String] = []
-        lines.append("XPan Leica iOS: v\(ver) (Build \(bld))")
+        lines.append("Auri iOS: v\(ver) (Build \(bld))")
         lines.append("Device: \(ExifMetadata.readableHardwareModel())")
         lines.append("iOS: \(UIDevice.current.systemVersion)")
         lines.append("Lens Switching: Direct Physical Sensor Lock (Forced Optical Telephoto + Manual Macro)")
@@ -1893,7 +1893,7 @@ final class CameraEngine: NSObject, ObservableObject {
             let processed: (UIImage?, Bool) = autoreleasepool {
                 var p = params
                 p.sceneTier = sceneTier
-                p.lunaBadgeText = "LUNA.\(mode.lunaBadgeSuffix)"
+                p.lunaBadgeText = "IRO.\(mode.lunaBadgeSuffix)"
 
                 // True 16-bit linear CIRAWFilter path for RAW 1x HDR+ and Process Zero!
                 if needRawForAlgo, let rawData = dng {
@@ -2061,7 +2061,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
                 var p = params
                 p.sceneTier = sceneTier
-                p.lunaBadgeText = "LUNA.\(mode.lunaBadgeSuffix)"
+                p.lunaBadgeText = "IRO.\(mode.lunaBadgeSuffix)"
                 let finalImg = ImagePipeline.shared.renderFullCI(
                     ciImage: mergedResult.image,
                     params: p,
@@ -2157,7 +2157,7 @@ final class CameraEngine: NSObject, ObservableObject {
             if LeicaLowLightPolicy.isDarkScene(iso: nightISO, expSec: nightExp) {
                 p.sceneTier = .dark
             }
-            p.lunaBadgeText = "LUNA. Night"
+            p.lunaBadgeText = "IRO. Night"
             let rendered = ImagePipeline.shared.renderFull(
                 image: merged,
                 params: p,
@@ -2487,7 +2487,7 @@ final class CameraEngine: NSObject, ObservableObject {
                         return autoreleasepool {
                             var p = params
                             p.sceneTier = tierVal
-                            p.lunaBadgeText = "LUNA.\(mode.lunaBadgeSuffix)"
+                            p.lunaBadgeText = "IRO.\(mode.lunaBadgeSuffix)"
                             let finalImg = ImagePipeline.shared.renderFullCI(
                                 ciImage: mergedResult.image,
                                 params: p,
@@ -3087,7 +3087,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 var p = params
                 // Preserve real measured sceneTier rather than unconditionally forcing .dark on daylight scenes!
                 p.sceneTier = measuredTier
-                p.lunaBadgeText = "LUNA. \(leMode.fullTitle)"
+                p.lunaBadgeText = "IRO. \(leMode.fullTitle)"
                 // Accumulator already has exact oriented + body-cropped dimensions!
                 let rendered = ImagePipeline.shared.renderFull(
                     image: raw,

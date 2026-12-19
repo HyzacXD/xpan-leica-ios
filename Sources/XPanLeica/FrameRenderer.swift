@@ -60,7 +60,7 @@ final class FrameRenderer {
             shadow.shadowBlurRadius = fontSize * 0.28
             shadow.shadowOffset = CGSize(width: 0, height: 1)
 
-            let clean = text.isEmpty ? "LUNA." : text
+            let clean = text.isEmpty ? "IRO." : text
             let attr = NSMutableAttributedString()
             if let dotIdx = clean.firstIndex(of: ".") {
                 let before = String(clean[..<dotIdx])

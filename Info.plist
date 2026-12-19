@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>XPan Leica</string>
+    <string>Auri</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.7.1-beta1</string>
+    <string>1.8.0-beta1</string>
     <key>CFBundleVersion</key>
-    <string>13</string>
+    <string>14</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UIStatusBarStyle</key>
@@ -21,12 +21,12 @@
         <string>UIInterfaceOrientationPortrait</string>
     </array>
     <key>NSCameraUsageDescription</key>
-    <string>XPan Leica uses the camera to capture XPan 65:24, 4:3, HQ, RAW, Night, Long Exposure, and Live Art photos.</string>
+    <string>Auri uses the camera to capture XPan 65:24, 4:3, HQ, RAW, Night, Long Exposure, and Live Art photos.</string>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>XPan Leica reads photos from your library so you can apply Leica, Hasselblad, Film, and LUNA.4I color grading and frames.</string>
+    <string>Auri reads photos from your library so you can apply Leica, Hasselblad, Film, and Iro color grading and frames.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>XPan Leica saves full-resolution photos, DNG RAW files, and framed prints to your Photos library with EXIF metadata preserved.</string>
+    <string>Auri saves full-resolution photos, DNG RAW files, and framed prints to your Photos library with EXIF metadata preserved.</string>
     <key>NSMotionUsageDescription</key>
-    <string>XPan Leica uses motion sensors for the electronic spirit level, tripod stability detection in LUNA Night, and guided XPan Panorama stitching.</string>
+    <string>Auri uses motion sensors for the electronic spirit level, tripod stability detection in Iro Night, and guided XPan Panorama stitching.</string>
 </dict>
 </plist>

@@ -145,7 +145,7 @@ enum CaptureMode: String, CaseIterable, Codable, Identifiable {
         case .hq, .hqRaw: return "REAL DETAILS"
         case .up: return "ULTRA PIXEL"
         case .longExp: return "LONG EXPOSURE"
-        case .night: return "LUNA NIGHT"
+        case .night: return "IRO NIGHT"
         default: return nil
         }
     }
@@ -668,7 +668,7 @@ struct RenderParams: Equatable {
     var frameStyle: FrameStyle = .none
     var autoFrame: Bool = false
     var showLunaBadge: Bool = false
-    var lunaBadgeText: String = "LUNA."
+    var lunaBadgeText: String = "IRO."
     var customDeviceName: String = ""
     var customSubtitle: String = ""
     var masterLensName: String = "SUMMILUX-M 1:1.4/35 ASPH."

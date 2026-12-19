@@ -2217,7 +2217,7 @@ final class ImagePipeline {
             meta[kCGImagePropertyMakerAppleDictionary] = makerApple
         }
         var tiff = (meta[kCGImagePropertyTIFFDictionary] as? [CFString: Any]) ?? [:]
-        tiff[kCGImagePropertyTIFFSoftware] = "XPan Leica (\(filterName))"
+        tiff[kCGImagePropertyTIFFSoftware] = "Auri (\(filterName))"
         tiff[kCGImagePropertyTIFFOrientation] = 1
         meta[kCGImagePropertyTIFFDictionary] = tiff
 

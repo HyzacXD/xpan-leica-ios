@@ -1734,7 +1734,7 @@ struct GCamCameraView: View {
                 menuDisc("Double Exp", subtitle: "2-Shot", icon: "square.on.square", active: activeMode == .doubleExp) {
                     toggleMode(.doubleExp)
                 }
-                menuDisc("LUNA Night", subtitle: "\(settings.nightSeconds)s", icon: "moon.stars.fill", active: activeMode == .night) {
+                menuDisc("Iro Night", subtitle: "\(settings.nightSeconds)s", icon: "moon.stars.fill", active: activeMode == .night) {
                     toggleMode(.night)
                 }
                 menuDisc("Self-Timer", subtitle: selfTimerEnabled ? "\(Int(selfTimerWindSec))s" : "Lever", icon: "timer", active: selfTimerEnabled) {
@@ -1983,7 +1983,7 @@ struct GCamCameraView: View {
             frameStyle: settings.frameStyle,
             autoFrame: settings.autoFrame,
             showLunaBadge: settings.showLunaLogo,
-            lunaBadgeText: "LUNA.\(activeMode.lunaBadgeSuffix)",
+            lunaBadgeText: "IRO.\(activeMode.lunaBadgeSuffix)",
             customDeviceName: settings.customDeviceName,
             customSubtitle: settings.customSubtitle,
             masterLensName: settings.masterLensLabel
@@ -2035,90 +2035,116 @@ struct PalettePad2D: View {
             let kx = max(12, min(w - 12, nx * w))
             let ky = max(12, min(h - 12, ny * h))
 
-            ZStack {
-                // Background: Horizontal Muted -> Accent, overlaid with Vertical Bright -> Dark
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(
-                        LinearGradient(colors: [Color(white: 0.42), accentColor], startPoint: .leading, endPoint: .trailing)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.42), .clear, Color.black.opacity(0.68)],
-                                    startPoint: .top, endPoint: .bottom
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    // Background: Horizontal Muted -> Accent, overlaid with Vertical Bright -> Dark
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(
+                            LinearGradient(colors: [Color(white: 0.42), accentColor], startPoint: .leading, endPoint: .trailing)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.42), .clear, Color.black.opacity(0.68)],
+                                        startPoint: .top, endPoint: .bottom
+                                    )
                                 )
-                            )
-                    )
+                        )
 
-                // 9×5 Dot Grid with Gaussian Lens Magnification around Knob
-                Canvas { ctx, size in
-                    let cols = 9
-                    let rows = 5
-                    for r in 0..<rows {
-                        for c in 0..<cols {
-                            let px = size.width * (CGFloat(c) + 0.5) / CGFloat(cols)
-                            let py = size.height * (CGFloat(r) + 0.5) / CGFloat(rows)
-                            let dist = hypot(px - kx, py - ky)
-                            let boost = exp(-(dist * dist) / (2 * 26 * 26))
-                            let rad: CGFloat = 1.6 + CGFloat(boost) * 2.2
-                            ctx.fill(
-                                Path(ellipseIn: CGRect(x: px - rad, y: py - rad, width: rad * 2, height: rad * 2)),
-                                with: .color(.white.opacity(0.28 + 0.48 * boost))
-                            )
+                    // 9×5 Dot Grid with Gaussian Lens Magnification around Knob
+                    Canvas { ctx, size in
+                        let cols = 9
+                        let rows = 5
+                        for r in 0..<rows {
+                            for c in 0..<cols {
+                                let px = size.width * (CGFloat(c) + 0.5) / CGFloat(cols)
+                                let py = size.height * (CGFloat(r) + 0.5) / CGFloat(rows)
+                                let dist = hypot(px - kx, py - ky)
+                                let boost = exp(-(dist * dist) / (2 * 26 * 26))
+                                let rad: CGFloat = 1.6 + CGFloat(boost) * 2.2
+                                ctx.fill(
+                                    Path(ellipseIn: CGRect(x: px - rad, y: py - rad, width: rad * 2, height: rad * 2)),
+                                    with: .color(.white.opacity(0.28 + 0.48 * boost))
+                                )
+                            }
                         }
                     }
-                }
 
-                // Subtle axis labels
-                VStack {
-                    Text("BRIGHT")
+                    // Subtle axis labels
+                    VStack {
+                        Text("BRIGHT")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundColor(.white.opacity(0.65))
+                            .padding(.top, 4)
+                        Spacer()
+                        HStack {
+                            Text("MUTED")
+                            Spacer()
+                            Text("TONE \(Int(palette.tone)) · COLOR \(Int(palette.color))")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            Spacer()
+                            Text("VIVID")
+                        }
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundColor(.white.opacity(0.65))
-                        .padding(.top, 4)
-                    Spacer()
-                    HStack {
-                        Text("MUTED")
-                        Spacer()
-                        Text("TONE \(Int(palette.tone)) · COLOR \(Int(palette.color))")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        Spacer()
-                        Text("VIVID")
+                        .foregroundColor(.white.opacity(0.75))
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 4)
                     }
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundColor(.white.opacity(0.75))
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 4)
-                }
 
-                // Draggable reticle knob
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 20, height: 20)
-                    .overlay(Circle().stroke(XPanTheme.orange, lineWidth: 2.5))
-                    .shadow(color: .black.opacity(0.5), radius: 5)
-                    .position(x: kx, y: ky)
+                    // Draggable reticle knob
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 20, height: 20)
+                        .overlay(Circle().stroke(XPanTheme.orange, lineWidth: 2.5))
+                        .shadow(color: .black.opacity(0.5), radius: 5)
+                        .position(x: kx, y: ky)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            var c = Double(max(0, min(1, val.location.x / max(1, w)))) * 200.0 - 100.0
+                            var t = 100.0 - Double(max(0, min(1, val.location.y / max(1, h)))) * 200.0
+                            // Magnetic center snap within ±4 (exact PaletteViews.kt)
+                            if abs(c) < 4 { c = 0 }
+                            if abs(t) < 4 { t = 0 }
+                            if (c == 0 && palette.color != 0) || (t == 0 && palette.tone != 0) {
+                                AudioHapticsEngine.shared.hapticSelection()
+                            }
+                            palette = PaletteSelection(tone: t, color: c)
+                        }
+                )
+
+                // Auto-appearing Reset pill (hidden when neutral at 0/0)
+                if !palette.isNeutral {
+                    Button {
+                        AudioHapticsEngine.shared.playFilterTick()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                            palette = PaletteSelection()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text("Reset")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundColor(.white.opacity(0.92))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(Color.black.opacity(0.50))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(6)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
             }
+            .animation(.easeOut(duration: 0.16), value: palette.isNeutral)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.18), lineWidth: 1))
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { val in
-                        var c = Double(max(0, min(1, val.location.x / max(1, w)))) * 200.0 - 100.0
-                        var t = 100.0 - Double(max(0, min(1, val.location.y / max(1, h)))) * 200.0
-                        // Magnetic center snap within ±4 (exact PaletteViews.kt)
-                        if abs(c) < 4 { c = 0 }
-                        if abs(t) < 4 { t = 0 }
-                        if (c == 0 && palette.color != 0) || (t == 0 && palette.tone != 0) {
-                            AudioHapticsEngine.shared.hapticSelection()
-                        }
-                        palette = PaletteSelection(tone: t, color: c)
-                    }
-            )
-            .onTapGesture(count: 2) {
-                AudioHapticsEngine.shared.playFilterTick()
-                withAnimation(.spring()) { palette = PaletteSelection() }
-            }
         }
     }
 }
