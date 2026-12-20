@@ -40,6 +40,18 @@ struct SettingsView: View {
                         }
                     }
 
+                    Toggle("Night AI Denoise", isOn: $settings.nightAiDenoise)
+                    if settings.nightAiDenoise {
+                        HStack {
+                            Text("Amount")
+                            Slider(value: $settings.nightAiDenoiseAmount, in: 0.1...1.0, step: 0.05)
+                                .accessibilityLabel("Night AI Denoise Amount")
+                            Text("\(Int((settings.nightAiDenoiseAmount * 100).rounded()))")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     Picker("Long Exposure Mode", selection: $settings.longExpMode) {
                         ForEach(LongExposureMode.allCases) { m in
                             Text(m.fullTitle).tag(m)

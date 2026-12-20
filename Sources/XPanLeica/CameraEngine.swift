@@ -2355,8 +2355,8 @@ final class CameraEngine: NSObject, ObservableObject {
         isTripod: Bool
     ) async {
         let inputCount = payload.frames.count
-        let finalResult: (finalImg: UIImage?, ungradedMerged: UIImage?, frameCount: Int) = autoreleasepool {
-            guard !payload.frames.isEmpty else { return (nil, nil, 0) }
+        let finalResult: (finalImg: UIImage?, ungradedMerged: UIImage?, frameCount: Int, aiDenoised: Bool) = autoreleasepool {
+            guard !payload.frames.isEmpty else { return (nil, nil, 0, false) }
             let nightISO = Float(exifFinal.iso ?? 1600)
             let nightExp = exifFinal.exposureTime ?? 0.08
             let acc = LunaNightAccumulator(width: dimW, height: dimH, iso: nightISO, exposureSec: nightExp)
@@ -2380,7 +2380,11 @@ final class CameraEngine: NSObject, ObservableObject {
                 payload.highlightAnchor = nil
             }
 
-            guard let merged = acc.finalize() else { return (nil, nil, 0) }
+            // Read straight from UserDefaults: this job runs off the main actor
+            let defaults = UserDefaults.standard
+            let aiOn = defaults.object(forKey: "night_ai_denoise") as? Bool ?? true
+            let aiAmount = aiOn ? Float(defaults.object(forKey: "night_ai_denoise_amt") as? Double ?? 0.85) : 0
+            guard let merged = acc.finalize(neuralDenoise: aiAmount) else { return (nil, nil, 0, false) }
             var p = params
             p.isNightStack = true
             // Preserve true scene tier (avoid forcing night bin/shoulder when Night Mode was triggered in bright daylight)
@@ -2395,7 +2399,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 applyCrop: false,
                 applyFrame: p.autoFrame
             )
-            return (rendered, merged, acc.frameCount)
+            return (rendered, merged, acc.frameCount, acc.usedNeuralDenoise)
         }
 
         if let img = finalResult.finalImg {
@@ -2411,7 +2415,7 @@ final class CameraEngine: NSObject, ObservableObject {
                     self.lastSavedThumbnail = img
                     self.lastCapturedFull = finalResult.ungradedMerged
                     self.lastCapturedExif = exifFinal
-                    self.lastErrorToast = "Night Stack: \(finalResult.frameCount)/\(inputCount) frames aligned & fused"
+                    self.lastErrorToast = "Night Stack: \(finalResult.frameCount)/\(inputCount) frames aligned & fused\(finalResult.aiDenoised ? " · AI Denoise" : "")"
                     AudioHapticsEngine.shared.hapticHeavy()
                 }
             } catch {

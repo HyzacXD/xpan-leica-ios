@@ -717,6 +717,8 @@ final class AppSettings: ObservableObject {
     @Published var lensSwitchFX: LensSwitchFX { didSet { UserDefaults.standard.set(lensSwitchFX.rawValue, forKey: "lens_fx") } }
     @Published var normalAlgo: NormalAlgo { didSet { UserDefaults.standard.set(normalAlgo.rawValue, forKey: "normal_algo_v2") } }
     @Published var nightSeconds: Int { didSet { UserDefaults.standard.set(nightSeconds, forKey: "night_secs") } }
+    @Published var nightAiDenoise: Bool { didSet { UserDefaults.standard.set(nightAiDenoise, forKey: "night_ai_denoise") } }
+    @Published var nightAiDenoiseAmount: Double { didSet { UserDefaults.standard.set(nightAiDenoiseAmount, forKey: "night_ai_denoise_amt") } }
     @Published var longExpMode: LongExposureMode { didSet { UserDefaults.standard.set(longExpMode.rawValue, forKey: "long_exp_mode_v2") } }
     @Published var longExpSeconds: Int { didSet { UserDefaults.standard.set(longExpSeconds, forKey: "long_exp_secs") } }
     @Published var showGrid: Bool { didSet { UserDefaults.standard.set(showGrid, forKey: "show_grid") } }
@@ -762,6 +764,8 @@ final class AppSettings: ObservableObject {
         self.lensSwitchFX = LensSwitchFX(rawValue: d.integer(forKey: "lens_fx")) ?? .zoomBlur
         self.normalAlgo = NormalAlgo(rawValue: d.integer(forKey: "normal_algo_v2")) ?? .hardwareIsp
         self.nightSeconds = d.object(forKey: "night_secs") as? Int ?? 5
+        self.nightAiDenoise = d.object(forKey: "night_ai_denoise") as? Bool ?? true
+        self.nightAiDenoiseAmount = d.object(forKey: "night_ai_denoise_amt") as? Double ?? 0.85
         self.longExpMode = LongExposureMode(rawValue: d.integer(forKey: "long_exp_mode_v2")) ?? .neonTrails
         self.longExpSeconds = d.object(forKey: "long_exp_secs") as? Int ?? 0
         self.showGrid = d.object(forKey: "show_grid") as? Bool ?? true

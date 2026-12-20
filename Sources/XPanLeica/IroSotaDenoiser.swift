@@ -22,19 +22,24 @@ final class IroSotaDenoiser {
         let isLongExposure: Bool
         let preservePinpointStars: Bool
         let strength: Float
+        /// Keep only the dark-corner cast correction and shadow roll-off; skip all smoothing and sharpening.
+        /// Used after the neural night denoiser, where a second smoothing pass only erases detail.
+        let castCorrectionOnly: Bool
 
         init(
             iso: Float,
             frameCount: Int,
             isLongExposure: Bool = false,
             preservePinpointStars: Bool = false,
-            strength: Float = 1.0
+            strength: Float = 1.0,
+            castCorrectionOnly: Bool = false
         ) {
             self.iso = max(50, iso)
             self.frameCount = max(1, frameCount)
             self.isLongExposure = isLongExposure
             self.preservePinpointStars = preservePinpointStars
             self.strength = max(0.0, min(1.5, strength))
+            self.castCorrectionOnly = castCorrectionOnly
         }
     }
 
@@ -173,7 +178,7 @@ final class IroSotaDenoiser {
         }
 
         // Pass 2: Threadgroup-SRAM Variance-Stabilized 7x7x3x3 Patch NLM (texA -> texB)
-        if let enc = cmdBuf.makeComputeCommandEncoder() {
+        if !profile.castCorrectionOnly, let enc = cmdBuf.makeComputeCommandEncoder() {
             // In sqrt(Y + 0.012) space, variance is nearly uniform across tones.
             // Tune h so flat noisy walls/skies smooth cleanly while 3x3 patches preserve crisp edges & textures.
             let hVal = max(0.016, min(0.095, effSigma * 1.45))
@@ -201,9 +206,10 @@ final class IroSotaDenoiser {
             (4, 0.44, 3.90, 2.15, 0.65)
         ]
 
-        var srcTex: MTLTexture = texB
-        var dstTex: MTLTexture = texA
-        for s in scales {
+        // Cast correction alone reads Pass 1 output (texA) directly
+        var srcTex: MTLTexture = profile.castCorrectionOnly ? texA : texB
+        var dstTex: MTLTexture = profile.castCorrectionOnly ? texB : texA
+        for s in scales where !profile.castCorrectionOnly {
             if let enc = cmdBuf.makeComputeCommandEncoder() {
                 var uA = AtrousUniforms(
                     stepSize: s.step,
@@ -229,7 +235,7 @@ final class IroSotaDenoiser {
         // Pass 6: Inverse YCoCg + SNR-Gated Micro-Detail Restoration + Deep-Shadow Corner Desat Roll-off -> outTex
         if let enc = cmdBuf.makeComputeCommandEncoder() {
             var uFin = FinishUniforms(
-                detailAmount: profile.preservePinpointStars ? 0.14 : 0.24,
+                detailAmount: profile.castCorrectionOnly ? 0 : (profile.preservePinpointStars ? 0.14 : 0.24),
                 detailNoiseGate: max(0.012, min(0.06, effSigma * 1.35)),
                 shadowDesatCeiling: profile.isLongExposure ? 0.085 : 0.105,
                 cornerDesatBoost: min(0.14, 0.055 + cornerGreenExcess * 1.4)

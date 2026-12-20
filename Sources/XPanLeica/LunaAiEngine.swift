@@ -438,6 +438,9 @@ private final class MmapFloatBuffer {
         }
     }
 
+    /// Base address for bulk access; valid until `release()`.
+    var floats: UnsafeMutablePointer<Float>? { rawPtr?.assumingMemoryBound(to: Float.self) }
+
     /// Schedules asynchronous writeback (`MS_ASYNC`) of completed strip pages to the backing file so XNU VM can
     /// reclaim the resulting clean pages under `MADV_SEQUENTIAL` — POSIX-guaranteed never to discard dirty bytes!
     func adviseStripDone(startIndex: Int, elementCount: Int) {
@@ -480,9 +483,9 @@ final class LunaNightAccumulator {
     private let srgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     // B4: Full Float32 precision planes backed by preallocated unlinked mmap temp files (zero dirty heap retention!)
-    private let accR: MmapFloatBuffer
-    private let accG: MmapFloatBuffer
-    private let accB: MmapFloatBuffer
+    private var accR: MmapFloatBuffer
+    private var accG: MmapFloatBuffer
+    private var accB: MmapFloatBuffer
     private let accW: MmapFloatBuffer
     private var normalizedInPlace: Bool = false
     // B4: Compact UInt8 perceptual base luma (~6.5 MB vs 26 MB Float) + 4x4 motion guide (~1.6 MB)
@@ -502,6 +505,8 @@ final class LunaNightAccumulator {
 
     private(set) var frameCount: Int = 0
     private(set) var rejectedCount: Int = 0
+    /// True once `finalize` has cleaned the merged stack with the neural denoiser (false = classic denoiser only).
+    private(set) var usedNeuralDenoise: Bool = false
 
     init(width: Int, height: Int, iso: Float = 1600, exposureSec: Double = 0.15, ciContext: CIContext = ImagePipeline.shared.ciContext) {
         var w = max(64, width)
@@ -921,16 +926,51 @@ final class LunaNightAccumulator {
         return max(2.0, min(10.0, sigma))
     }
 
+    /// Neural denoise of the merged linear stack, using the weight plane as a per-pixel noise guide. On success the
+    /// accumulators hold normalised, clean linear RGB; on any failure they are left exactly as they were.
+    private func neuralDenoiseMergedStack(amount: Float) -> Bool {
+        let n = width * height
+        guard amount > 0.01, !normalizedInPlace,
+              let r = accR.floats, let g = accG.floats, let b = accB.floats, let w = accW.floats else { return false }
+        let outR = MmapFloatBuffer(count: n)
+        let outG = MmapFloatBuffer(count: n)
+        let outB = MmapFloatBuffer(count: n)
+        // Same memory rule as init: never hold full-size planes on the heap if the disk filled up meanwhile
+        let allFileBacked = outR.isFileBacked && outG.isFileBacked && outB.isFileBacked
+        guard allFileBacked || n <= 3_000_000 else { return false }
+        guard let dr = outR.floats, let dg = outG.floats, let db = outB.floats else { return false }
+        let ok = IroNightNeuralDenoiser.shared.denoise(
+            IroNightDenoiseCore.Source(
+                r: UnsafePointer(r), g: UnsafePointer(g), b: UnsafePointer(b), w: UnsafePointer(w),
+                width: width, height: height
+            ),
+            into: IroNightDenoiseCore.Destination(r: dr, g: dg, b: db),
+            amount: amount
+        )
+        guard ok else { return false }
+        accR.release(); accG.release(); accB.release()
+        accR = outR
+        accG = outG
+        accB = outB
+        normalizedInPlace = true
+        return true
+    }
+
     /// True LUNA Night local-bilateral linear tone-mapping (ported faithfully from LunaNight.kt):
     /// Normalizes `accR/G/B` IN PLACE (saving ~104 MB vs separate `linR/G/B/Y` planes — B4!) and writes directly
     /// into a single zero-copy CGDataProvider output buffer!
-    func finalize() -> UIImage? {
+    ///
+    /// `neuralDenoise` (0...1) is the AI denoise amount, applied first while the data is still linear; 0 disables it.
+    func finalize(neuralDenoise: Float = 0) -> UIImage? {
         guard frameCount > 0, accR.count == width * height else { return nil }
         // B4: Release registration/guide buffers immediately before tone-mapping
         baseLuma = nil
         baseGuide = nil
         baseCI = nil
         baseAlignProxy = nil
+
+        // Must stay ahead of the histogram, white balance and tone curve below: they all read the cleaned planes
+        usedNeuralDenoise = neuralDenoiseMergedStack(amount: neuralDenoise)
 
         let n = width * height
         let HB = 2048
@@ -1197,7 +1237,8 @@ final class LunaNightAccumulator {
         ) else { return nil }
         let stacked = UIImage(cgImage: cg)
         // SOTA 6-pass Metal GPU denoiser (Variance-Stabilized Patch NLM + 3-Scale À-Trous BayesShrink Wavelet +
-        // Luma-Guided Chroma Pyramid + Adaptive Dark-Corner Green-Cast Neutralizer)
+        // Luma-Guided Chroma Pyramid + Adaptive Dark-Corner Green-Cast Neutralizer). After the neural denoiser only
+        // the corner-cast neutralizer runs: smoothing already-clean data again costs detail.
         return IroSotaDenoiser.shared.denoise(
             image: stacked,
             profile: IroSotaDenoiser.Profile(
@@ -1205,7 +1246,8 @@ final class LunaNightAccumulator {
                 frameCount: frameCount,
                 isLongExposure: false,
                 preservePinpointStars: false,
-                strength: 1.05
+                strength: 1.05,
+                castCorrectionOnly: usedNeuralDenoise
             )
         )
     }

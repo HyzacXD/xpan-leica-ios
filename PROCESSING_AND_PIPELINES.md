@@ -92,7 +92,8 @@ Selectable durations in the top status strip: **`3s` / `5s` (default) / `8s` / `
 4. **Stacking & Local-Bilateral Tone-Mapping (`LunaNightAccumulator`):**
    - Canvas capped to ≤6.5 MP (or ≤3.0 MP if low-storage disk spill fallback is triggered); file-backed `MmapFloatBuffer` planes keep heap RAM minimal.
    - Shared-EV homography + sub-pixel alignment (skipped on tripod), blur rejection (`q < 0.68`, weight `q⁴`), **per-band rolling-shutter 50/60 Hz flicker equalization**, Immerkær noise-sigma estimation, and **4×4 block-guide + per-pixel motion weighting** (`fw / (1 + d⁴)`).
-   - `finalize()` performs per-channel black-point subtraction (eliminates purple shadow cast), adaptive night exposure lift, 25% grey-world WB pull, **1/8-scale local-bilateral illumination base layer** (lifts shadows up to 8× without halos), `0.80` `tanh` highlight knee, deep-black chroma desaturation, and subtle cinematic S-curve.
+   - **AI denoise runs first in `finalize()`** (`IroNightNeuralDenoiser`, Settings → *Night AI Denoise*, default on at 85): a 12-layer CNN cleans the merged stack while it is still **linear Float32**, before black point, white balance, tone mapping and 8-bit output. The accumulator weight plane tells it how many frames each pixel really received, so motion areas are cleaned harder. If the GPU network is unavailable or its output fails a sanity check, the stack is left untouched and the classic `IroSotaDenoiser` does the work after tone mapping, as in v1.8.0. When the AI pass succeeds, `IroSotaDenoiser` runs its dark-corner colour correction only (`castCorrectionOnly`).
+   - `finalize()` then performs per-channel black-point subtraction (eliminates purple shadow cast), adaptive night exposure lift, 25% grey-world WB pull, **1/8-scale local-bilateral illumination base layer** (lifts shadows up to 8× without halos), `0.80` `tanh` highlight knee, deep-black chroma desaturation, and subtle cinematic S-curve.
 5. **Post-Stack Grading:** Passes to `ImagePipeline.renderFull` with `isNightStack = true` (which enables **Stage 0 `QualityPass.finish`** with spatial detail recovery, **Stage 2C `NightHighlights.shoulder`**, and **Stage 2D `LeicaDynamicRange`** paired against the pre-grade reference).
 
 ---
@@ -277,6 +278,7 @@ All 33 `scene_*` filters route to **`.aiSceneLeica(mappedScene)`**: 33³ PNG Cub
 | **Core Grading & Multi-Frame Merge** | `ImagePipeline.swift` | `luts/catalog.json`, 200+ `luts/*.png` (198×198 33³ LUT strips) |
 | **Leica Neural M9 / M3 & Shaders** | `LeicaApkEngine.swift` | `leica_engine/m9_distill_weights.bin` (654,684 B), `leica_engine/b43tone_lut17.bin` (17³ delta LUT) |
 | **Leica Params Shading, LCT1, CLU1, Quality80, IPE & DSLR Authentic Lighting** | `LeicaReferenceAndTone.swift` | `leica_engine/leica_filter_param_m9_snapshot.bin`, `leica_filter_param_m3.bin`, `leica-color-v3.rgb`, `scene-transfer.bin`, `cameralook/tone-0..22.lut`, `ipe_ae_compact.json` |
+| **Night AI Denoise (CNN)** | `IroNightDenoiseCore.swift`, `IroNightNeuralDenoiser.swift` | `leica_engine/iro_night_denoise_f16.bin`, `iro_night_denoise_check.bin` (built by `scripts/night_denoise/`) |
 | **Night Stack & 6-Mode Ambilight Long Exposure** | `LunaAiEngine.swift` | `leica_engine/ambilight_parameter.xml` |
 | **Capture Dispatcher, Hardware Lenses & Preview** | `CameraEngine.swift` | — |
 | **Filter Catalog & Custom `.cube` Loader** | `LutCatalog.swift` | `luts/catalog.json` + user `Documents/custom_luts/*.cube` & `saved_presets.json` |
