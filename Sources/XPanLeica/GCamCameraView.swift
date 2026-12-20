@@ -239,6 +239,7 @@ struct GCamCameraView: View {
             syncRenderParams()
         }
         .onChange(of: aperture.params) { _, _ in syncRenderParams() }
+        .onChange(of: wantsLiDAR, initial: true) { _, on in camera.setLiDARDepthWanted(on) }
         .onChange(of: focusPoint) { _, pt in if pt == nil { aperture.clearFocus() } }
         .onChange(of: palette) { _, _ in syncRenderParams() }
         .onChange(of: adjust) { _, _ in syncRenderParams() }
@@ -1153,6 +1154,11 @@ struct GCamCameraView: View {
 
     private var isStandardMode: Bool {
         activeMode == .normal || activeMode == .fast
+    }
+
+    /// LiDAR only runs for the aperture effect, and never when the user wants RAW files (the LiDAR camera may not offer them).
+    private var wantsLiDAR: Bool {
+        isPhotoMode && aperture.params.enabled && settings.normalAlgo == .hardwareIsp && !settings.saveRawDng
     }
 
     /// The PHOTO tab: standard capture at a non-XPan aspect ratio.

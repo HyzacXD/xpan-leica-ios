@@ -363,7 +363,7 @@ final class ImagePipeline {
     ) -> CIImage {
         // Virtual aperture (bokeh + sunstars) happens "in the lens", before any color science. No-op when off.
         let input = params.aperture.enabled
-            ? ApertureEngine.shared.apply(to: ungraded, params: params.aperture, iso: iso, isPreview: isPreview)
+            ? ApertureEngine.shared.apply(to: ungraded, params: params.aperture, iso: iso, exposureSec: params.exposureSec, isPreview: isPreview)
             : ungraded
 
         // Fast zero-overhead pass-through when Original with no overlays/adjustments/Authentic Lighting (except full-res night stack!)
@@ -916,6 +916,7 @@ final class ImagePipeline {
         if let expTime = exif.exposureTime, expTime > 0 {
             effectiveParams.exposureSec = expTime
         }
+        effectiveParams.aperture.metricDepth = exif.metricDepth
         ci = applyGrading(to: ci, params: effectiveParams, iso: Float(exif.iso ?? 100), isPreview: false, statsOverride: nil)
 
         guard let cg = ciContext.createCGImage(ci, from: ci.extent) else { return nil }

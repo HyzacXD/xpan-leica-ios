@@ -581,6 +581,7 @@ struct SavedPreset: Identifiable, Hashable, Codable {
 struct ExifMetadata {
     var rawProperties: [CFString: Any] = [:]
     var hdrGainmapAuxiliary: [AnyHashable: Any]? = nil
+    var metricDepth: ApertureDepthMap? = nil // LiDAR, gravity-upright
     var make: String?
     var model: String?
     var lensModel: String?

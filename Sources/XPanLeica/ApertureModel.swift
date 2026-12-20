@@ -109,6 +109,12 @@ struct ApertureParams: Equatable, Codable, Sendable {
     var focusY: Double? = nil
     /// `DeviceCaptureOrientation.rawValue` at the time of the frame / shutter press.
     var orientation: Int = 0
+    /// LiDAR disparity (1/m) of this very photo, gravity-upright. Never persisted.
+    var metricDepth: ApertureDepthMap? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, fStop, style, creative, starburst, catEye, rotationDeg, focusX, focusY, orientation
+    }
 
     static let stops: [Double] = [1.2, 1.4, 1.8, 2.0, 2.8, 4.0, 5.6, 8.0, 11.0, 16.0]
 
@@ -270,9 +276,9 @@ enum ApertureMask {
     }
 }
 
-// MARK: - Disparity map (source-agnostic: neural today, LiDAR / AVDepthData can fill the same struct)
+// MARK: - Disparity map (neural or LiDAR)
 
-struct ApertureDepthMap: Sendable {
+struct ApertureDepthMap: Equatable, Sendable {
     let width: Int
     let height: Int
     /// Relative inverse depth, larger = nearer, row 0 = top.
@@ -325,23 +331,148 @@ struct ApertureDepthMap: Sendable {
         return quantile(0.70, x: 0.32, y: 0.34, w: 0.36, h: 0.36)
     }
 
-    /// Clockwise quarter turns from the upright photo back to the portrait-locked viewfinder.
+    /// Upright photo -> portrait-locked viewfinder.
     func rotatedToViewfinder(orientation: Int) -> ApertureDepthMap {
-        guard orientation != 0 else { return self }
-        let swap = orientation != 3
-        let W = swap ? height : width, H = swap ? width : height
+        rotated(quarterTurnsCW: [0, 1, 3, 2][max(0, min(3, orientation))])
+    }
+
+    func rotated(quarterTurnsCW: Int) -> ApertureDepthMap {
+        let turns = ((quarterTurnsCW % 4) + 4) % 4
+        guard turns != 0 else { return self }
+        let W = turns == 2 ? width : height, H = turns == 2 ? height : width
         var out = [Float](repeating: 0, count: values.count)
         for y in 0..<H {
             for x in 0..<W {
                 let u: Int, v: Int
-                switch orientation {
+                switch turns {
                 case 1: u = y; v = height - 1 - x
-                case 2: u = width - 1 - y; v = x
+                case 3: u = width - 1 - y; v = x
                 default: u = width - 1 - x; v = height - 1 - y
                 }
                 out[y * W + x] = values[v * width + u]
             }
         }
         return ApertureDepthMap(width: W, height: H, values: out)
+    }
+
+    /// Same centred crop the photo gets for 3:2, 16:9 and 1:1.
+    func centerCropped(aspect: Double) -> ApertureDepthMap {
+        let own = Double(width) / Double(height)
+        guard aspect > 0, abs(own - aspect) / own > 0.01 else { return self }
+        let cw = own > aspect ? max(1, Int((Double(height) * aspect).rounded())) : width
+        let ch = own > aspect ? height : max(1, Int((Double(width) / aspect).rounded()))
+        let x0 = (width - cw) / 2, y0 = (height - ch) / 2
+        var out: [Float] = []
+        out.reserveCapacity(cw * ch)
+        for y in y0..<(y0 + ch) { out.append(contentsOf: values[(y * width + x0)..<(y * width + x0 + cw)]) }
+        return ApertureDepthMap(width: cw, height: ch, values: out)
+    }
+}
+
+// MARK: - LiDAR + neural fusion
+
+/// LiDAR knows true distances but is coarse and stops at about 5 m; the neural map has fine edges and unlimited range
+/// but no scale. Fitting one to the other gives a metric map with the neural map's edges.
+enum ApertureDepthFusion {
+    /// Output units are dioptres / 1.2, so a 0.6 dioptre defocus gives full blur with the shared `fullAt` = 0.5.
+    static let dioptresPerUnit: Float = 1.2
+    private static let gw = 64, gh = 48
+
+    struct Fit { var scale: Float; var offset: Float; var quality: Float }
+
+    /// `neural`: raw model output. `lidar`: disparity in 1/m, NaN or <= 0 where unknown. Both cover the same frame.
+    /// Returns nil when they disagree (misaligned, too few returns), so callers fall back to neural only.
+    static func fuse(neural: ApertureDepthMap, lidar: ApertureDepthMap) -> ApertureDepthMap? {
+        var best: (fit: Fit, n: [Float], d: [Float])?
+        // Always try both ways up: a wrong one can still correlate. The nominal rotation wins unless the other is clearly better
+        for turns in [0, 2] {
+            let l = lidar.rotated(quarterTurnsCW: turns)
+            let (n, d) = pairs(neural, l)
+            if let f = fit(n, d), f.quality > (best?.fit.quality ?? 0) + (turns == 0 ? 0 : 0.15) { best = (f, n, d) }
+        }
+        guard let b = best, b.fit.quality >= 0.6 else { return nil }
+
+        // Low-frequency correction toward the measured distances
+        var res = [Float](repeating: 0, count: gw * gh), wgt = res
+        for i in 0..<(gw * gh) where b.d[i] > 0 {
+            let e = b.d[i] - (b.fit.scale * b.n[i] + b.fit.offset)
+            wgt[i] = 1 / (1 + (e / 0.25) * (e / 0.25))
+            res[i] = max(-0.5, min(0.5, e)) * wgt[i]
+        }
+        var field = [Float](repeating: 0, count: gw * gh)
+        for y in 0..<gh {
+            for x in 0..<gw {
+                var s: Float = 0, w: Float = 0
+                for j in max(0, y - 3)...min(gh - 1, y + 3) {
+                    for i in max(0, x - 3)...min(gw - 1, x + 3) {
+                        let g = exp(-Float((i - x) * (i - x) + (j - y) * (j - y)) / 5)
+                        s += res[j * gw + i] * g
+                        w += wgt[j * gw + i] * g
+                    }
+                }
+                field[y * gw + x] = s / (w + 1.5) // fades out where LiDAR saw nothing
+            }
+        }
+        var out = neural
+        for y in 0..<out.height {
+            let fy = max(0, min(Float(gh - 1), (Float(y) + 0.5) / Float(out.height) * Float(gh) - 0.5))
+            let y0 = Int(fy), y1 = min(gh - 1, y0 + 1), ty = fy - Float(y0)
+            for x in 0..<out.width {
+                let fx = max(0, min(Float(gw - 1), (Float(x) + 0.5) / Float(out.width) * Float(gw) - 0.5))
+                let x0 = Int(fx), x1 = min(gw - 1, x0 + 1), tx = fx - Float(x0)
+                let top = field[y0 * gw + x0] * (1 - tx) + field[y0 * gw + x1] * tx
+                let bot = field[y1 * gw + x0] * (1 - tx) + field[y1 * gw + x1] * tx
+                let i = y * out.width + x
+                let m = b.fit.scale * neural.values[i] + b.fit.offset + top * (1 - ty) + bot * ty
+                out.values[i] = m.isFinite ? max(0, min(12, m)) / dioptresPerUnit : 0
+            }
+        }
+        return out
+    }
+
+    private static func pairs(_ neural: ApertureDepthMap, _ lidar: ApertureDepthMap) -> ([Float], [Float]) {
+        var n = [Float](repeating: 0, count: gw * gh), d = n
+        for y in 0..<gh {
+            for x in 0..<gw {
+                let u = (Double(x) + 0.5) / Double(gw), v = (Double(y) + 0.5) / Double(gh)
+                n[y * gw + x] = neural.values[Int(v * Double(neural.height)) * neural.width + Int(u * Double(neural.width))]
+                let m = lidar.values[Int(v * Double(lidar.height)) * lidar.width + Int(u * Double(lidar.width))]
+                d[y * gw + x] = m.isFinite && m > 0.15 && m < 12 ? m : 0
+            }
+        }
+        return (n, d)
+    }
+
+    /// Robust line fit d = scale * n + offset; quality is the weighted correlation.
+    private static func fit(_ n: [Float], _ d: [Float]) -> Fit? {
+        let idx = d.indices.filter { d[$0] > 0 && n[$0].isFinite }
+        guard idx.count > d.count / 8 else { return nil }
+        let sorted = idx.map { d[$0] }.sorted()
+        let spread = sorted[sorted.count * 19 / 20] - sorted[sorted.count / 20]
+        // A flat wall has no relief to correlate; LiDAR alone is then the better answer
+        if spread < 0.10 && idx.count > d.count * 3 / 4 { return Fit(scale: 0, offset: sorted[sorted.count / 2], quality: 1) }
+        var w = [Float](repeating: 1, count: idx.count)
+        var f = Fit(scale: 0, offset: 0, quality: 0)
+        for _ in 0..<10 {
+            var sw: Float = 0, sn: Float = 0, sd: Float = 0
+            for (k, i) in idx.enumerated() { sw += w[k]; sn += w[k] * n[i]; sd += w[k] * d[i] }
+            let mn = sn / sw, md = sd / sw
+            var nn: Float = 0, nd: Float = 0, dd: Float = 0
+            for (k, i) in idx.enumerated() {
+                let a = n[i] - mn, b = d[i] - md
+                nn += w[k] * a * a; nd += w[k] * a * b; dd += w[k] * b * b
+            }
+            guard nn > 1e-9, dd > 1e-9 else { return nil }
+            f.scale = nd / nn
+            f.offset = md - f.scale * mn
+            f.quality = nd / (nn * dd).squareRoot()
+            let err = idx.map { abs(d[$0] - f.scale * n[$0] - f.offset) }
+            let sigma = max(0.02, err.sorted()[err.count / 2] * 2)
+            for k in err.indices { w[k] = 1 / (1 + (err[k] / sigma) * (err[k] / sigma)) }
+        }
+        // Down-weighting must not hide a disagreement: most returns have to support the line
+        let inliers = idx.filter { abs(d[$0] - f.scale * n[$0] - f.offset) < max(0.12, 0.15 * d[$0]) }.count
+        guard f.scale > 0, inliers * 2 > idx.count else { return nil }
+        return f
     }
 }

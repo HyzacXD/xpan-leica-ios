@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import CoreImage
 import CoreML
 import CoreVideo
@@ -21,6 +22,8 @@ final class ApertureDepthEstimator: @unchecked Sendable {
         let focus: Float
         /// Person matte in CoreImage coordinates covering the same frame (stills only).
         let personMatte: CIImage?
+        /// True when LiDAR set the scale (values are dioptres / 1.2 rather than 0...1).
+        var metric = false
     }
 
     static let inputWidth = 518
@@ -30,7 +33,9 @@ final class ApertureDepthEstimator: @unchecked Sendable {
     private var model: MLModel?
     private var loadFailed = false
 
-    private let ciContext: CIContext
+    // Stills and viewfinder never share a context: a full-res render would block live frames
+    private let stillContext: CIContext
+    private let liveContext: CIContext
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private let previewQueue = DispatchQueue(label: "com.xpanleica.aperture.depth", qos: .userInitiated)
 
@@ -52,9 +57,11 @@ final class ApertureDepthEstimator: @unchecked Sendable {
     private init() {
         let opts: [CIContextOption: Any] = [.workingColorSpace: CGColorSpaceCreateDeviceRGB(), .cacheIntermediates: false]
         if let dev = LeicaApkEngine.shared.device {
-            ciContext = CIContext(mtlDevice: dev, options: opts)
+            stillContext = CIContext(mtlDevice: dev, options: opts)
+            liveContext = CIContext(mtlDevice: dev, options: opts)
         } else {
-            ciContext = CIContext(options: opts)
+            stillContext = CIContext(options: opts)
+            liveContext = CIContext(options: opts)
         }
     }
 
@@ -128,7 +135,7 @@ final class ApertureDepthEstimator: @unchecked Sendable {
 
     // MARK: Inference
 
-    private func renderInput(_ ci: CIImage) -> CVPixelBuffer? {
+    private func renderInput(_ ci: CIImage, _ context: CIContext) -> CVPixelBuffer? {
         let w = Self.inputWidth, h = Self.inputHeight
         var pb: CVPixelBuffer?
         let attrs: [CFString: Any] = [
@@ -143,7 +150,7 @@ final class ApertureDepthEstimator: @unchecked Sendable {
         let fitted = ci
             .transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
             .transformed(by: CGAffineTransform(scaleX: CGFloat(w) / e.width, y: CGFloat(h) / e.height), highQualityDownsample: true)
-        ciContext.render(fitted, to: out, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: colorSpace)
+        context.render(fitted, to: out, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: colorSpace)
         return out
     }
 
@@ -164,7 +171,7 @@ final class ApertureDepthEstimator: @unchecked Sendable {
             let row = base.advanced(by: y * stride).assumingMemoryBound(to: Float16.self)
             for x in 0..<w { values[y * w + x] = Float(row[x]) }
         }
-        return ApertureDepthMap(width: w, height: h, values: values).normalized()
+        return ApertureDepthMap(width: w, height: h, values: values)
     }
 
     /// Largest face, normalized with the origin at the top-left.
@@ -175,20 +182,54 @@ final class ApertureDepthEstimator: @unchecked Sendable {
         return CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
     }
 
-    private func smallImage(_ ci: CIImage, maxEdge: CGFloat) -> CGImage? {
+    private func smallImage(_ ci: CIImage, maxEdge: CGFloat, _ context: CIContext) -> CGImage? {
         let e = ci.extent
         let s = min(1, maxEdge / max(e.width, e.height))
         let small = ci
             .transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
             .transformed(by: CGAffineTransform(scaleX: s, y: s), highQualityDownsample: true)
-        return ciContext.createCGImage(small, from: CGRect(x: 0, y: 0, width: floor(e.width * s), height: floor(e.height * s)))
+        return context.createCGImage(small, from: CGRect(x: 0, y: 0, width: floor(e.width * s), height: floor(e.height * s)))
+    }
+
+    // MARK: LiDAR
+
+    private let lidarLock = NSLock()
+    private var lidarMap: (map: ApertureDepthMap, time: CFAbsoluteTime)?
+    private var lidarInUse = false
+    var onLiDARChange: (@Sendable (Bool) -> Void)?
+
+    /// `nativeToPortrait`: clockwise quarter turns from the sensor's own orientation to the portrait viewfinder.
+    func submitLiDAR(_ data: AVDepthData, nativeToPortrait: Int) {
+        guard let map = ApertureDepthMap(data) else { return }
+        let portrait = map.rotated(quarterTurnsCW: nativeToPortrait)
+        lidarLock.withLock { lidarMap = (portrait, CFAbsoluteTimeGetCurrent()) }
+    }
+
+    /// Latest streamed LiDAR frame, gravity-upright; nil once it is stale or LiDAR is off.
+    func recentLiDAR(orientation: Int) -> ApertureDepthMap? {
+        guard let l = lidarLock.withLock({ lidarMap }), CFAbsoluteTimeGetCurrent() - l.time < 0.35 else { return nil }
+        return l.map.rotated(quarterTurnsCW: [0, 3, 1, 2][max(0, min(3, orientation))])
+    }
+
+    private func reportLiDAR(_ on: Bool) {
+        let changed: Bool = lidarLock.withLock {
+            let c = lidarInUse != on
+            lidarInUse = on
+            return c
+        }
+        if changed { onLiDARChange?(on) }
     }
 
     // MARK: Stills
 
     /// Blocking; call from a background queue with a gravity-upright image.
     func analyzeStill(_ ci: CIImage, params: ApertureParams) -> Scene? {
-        guard let input = renderInput(ci), let depth = predict(input), let small = smallImage(ci, maxEdge: 1536) else { return nil }
+        guard let input = renderInput(ci, stillContext), let raw = predict(input),
+              let small = smallImage(ci, maxEdge: 1536, stillContext) else { return nil }
+        let fused = params.metricDepth.flatMap {
+            ApertureDepthFusion.fuse(neural: raw, lidar: $0.centerCropped(aspect: Double(ci.extent.width / ci.extent.height)))
+        }
+        let depth = fused ?? raw.normalized()
         let tap = params.uprightFocus
         let face = tap == nil ? largestFace(in: small) : nil
         let focus = depth.focusDisparity(tap: tap, face: face)
@@ -198,7 +239,7 @@ final class ApertureDepthEstimator: @unchecked Sendable {
         req.outputPixelFormat = kCVPixelFormatType_OneComponent8
         try? VNImageRequestHandler(cgImage: small, options: [:]).perform([req])
         let matte = req.results?.first.map { CIImage(cvPixelBuffer: $0.pixelBuffer) }
-        return Scene(depth: depth, focus: focus, personMatte: matte)
+        return Scene(depth: depth, focus: focus, personMatte: matte, metric: fused != nil)
     }
 
     // MARK: Viewfinder
@@ -226,16 +267,22 @@ final class ApertureDepthEstimator: @unchecked Sendable {
         let upright = orient == .portrait ? ci : ci.oriented(orient.videoBufferToUprightOrientation)
         let wantsFace = params.uprightFocus == nil && now - lastFaceTime > 0.5
         // Rendered here so the camera's pixel buffer is never retained by the async work
-        guard let input = renderInput(upright) else {
+        guard let input = renderInput(upright, liveContext) else {
             previewLock.withLock { previewBusy = false }
             return scene
         }
-        let faceImage = wantsFace ? smallImage(upright, maxEdge: 480) : nil
+        let faceImage = wantsFace ? smallImage(upright, maxEdge: 480, liveContext) : nil
         if wantsFace { lastFaceTime = now }
+        let lidar = recentLiDAR(orientation: params.orientation)?
+            .centerCropped(aspect: Double(upright.extent.width / upright.extent.height))
 
         previewQueue.async {
             defer { self.previewLock.withLock { self.previewBusy = false } }
-            guard var depth = self.predict(input) else { return }
+            guard let raw = self.predict(input) else { return }
+            let fused = lidar.flatMap { ApertureDepthFusion.fuse(neural: raw, lidar: $0) }
+            let metric = fused != nil
+            self.reportLiDAR(metric)
+            var depth = fused ?? raw.normalized()
             let face = faceImage.flatMap { self.largestFace(in: $0) }
             let previous = self.previewLock.withLock { () -> Scene? in
                 if wantsFace { self.cachedFace = face }
@@ -245,16 +292,44 @@ final class ApertureDepthEstimator: @unchecked Sendable {
             var focus = depth.focusDisparity(tap: tap, face: tap == nil ? self.previewLock.withLock { self.cachedFace } : nil)
             depth = depth.rotatedToViewfinder(orientation: params.orientation)
             // Calm frame-to-frame flicker
-            if let old = previous?.depth, old.width == depth.width, old.height == depth.height {
+            if previous?.metric == metric, let old = previous?.depth, old.width == depth.width, old.height == depth.height {
                 for i in depth.values.indices { depth.values[i] = old.values[i] * 0.4 + depth.values[i] * 0.6 }
             }
             self.previewLock.withLock {
                 guard self.previewOrientation == params.orientation else { return }
-                if let f = self.smoothedFocus, abs(f - focus) < 0.25 { focus = f * 0.6 + focus * 0.4 }
+                if previous?.metric == metric, let f = self.smoothedFocus, abs(f - focus) < 0.25 { focus = f * 0.6 + focus * 0.4 }
                 self.smoothedFocus = focus
-                self.previewScene = Scene(depth: depth, focus: focus, personMatte: nil)
+                self.previewScene = Scene(depth: depth, focus: focus, personMatte: nil, metric: metric)
             }
         }
         return scene
+    }
+}
+
+extension ApertureDepthMap {
+    /// Disparity in 1/m, in the sensor's own orientation. Holes stay NaN.
+    init?(_ data: AVDepthData) {
+        let pb = data.converting(toDepthDataType: kCVPixelFormatType_DisparityFloat32).depthDataMap
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), stride = CVPixelBufferGetBytesPerRow(pb)
+        guard w > 8, h > 8 else { return nil }
+        var out: [Float] = []
+        out.reserveCapacity(w * h)
+        for y in 0..<h {
+            out.append(contentsOf: UnsafeBufferPointer(start: base.advanced(by: y * stride).assumingMemoryBound(to: Float.self), count: w))
+        }
+        self.init(width: w, height: h, values: out)
+    }
+
+    /// Clockwise quarter turns that make a photo with this EXIF orientation upright.
+    static func quarterTurns(exif: UInt32) -> Int {
+        switch exif {
+        case 6, 5: return 1
+        case 3, 4: return 2
+        case 8, 7: return 3
+        default: return 0
+        }
     }
 }

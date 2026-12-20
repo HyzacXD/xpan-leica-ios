@@ -57,6 +57,78 @@ func runTests() {
         } }
         check(same, "orientation \(o): tap point and depth map rotate together")
     }
+    // --- light detection
+    func probe(_ bg: Float, ev: Float? = nil, _ paint: (Int, Int) -> (Float, Float, Float)?) -> ApertureLightMap {
+        let w = 640, h = 480
+        var v = [Float](repeating: 0, count: w * h * 4)
+        for y in 0..<h { for x in 0..<w {
+            let c = paint(x, y) ?? (bg, bg, bg), i = (y * w + x) * 4
+            v[i] = c.0; v[i + 1] = c.1; v[i + 2] = c.2; v[i + 3] = 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2
+        } }
+        return ApertureLightMap.detect(probe: v, width: w, height: h, ev100: ev)
+    }
+    func lamp(_ x: Int, _ y: Int) -> (Float, Float, Float)? {
+        let d = (Float((x - 300) * (x - 300) + (y - 200) * (y - 200))).squareRoot()
+        let g = d < 4 ? 1 : 0.08 + 0.55 * exp(-(d - 4) / 5)
+        return (g, g, g)
+    }
+    let one = probe(0.08, lamp)
+    check(one.lights.count == 1 && abs(one.lights[0].x - 300.5 / 640) < 0.004, "a glowing lamp at night is one light")
+    check(probe(0.08, ev: 13, lamp).lights.isEmpty, "the same spot in daylight is not")
+    check(probe(0.1) { x, y in (200..<400).contains(x) && (100..<300).contains(y) ? (1, 1, 1) : nil }.lights.isEmpty, "white sheet / shirt is not a light")
+    check(probe(0.1) { x, y in (200..<206).contains(x) && (100..<300).contains(y) ? (1, 1, 1) : nil }.lights.isEmpty, "bright edge is not a light")
+    check(probe(0.1) { x, y in (200..<208).contains(x) && (100..<108).contains(y) ? (1, 1, 1) : nil }.lights.isEmpty, "small hard-edged label is not a light")
+    check(probe(0.1) { x, y in (200..<208).contains(x) && (100..<108).contains(y) ? (1, 0.1, 0.1) : nil }.lights.isEmpty, "red object is not a light")
+    check(ApertureLightMap.ev100(iso: 50, exposureSec: 1.0 / 2000) > 12 && ApertureLightMap.ev100(iso: 1600, exposureSec: 1.0 / 30) < 4, "EV separates day from night")
+
+    // --- LiDAR fusion: subject at 1.2 m, wall at 4 m, sky beyond LiDAR range
+    func sceneDioptre(_ u: Double, _ v: Double) -> Float {
+        let dx = u - 0.45, dy = v - 0.6
+        if dx * dx / 0.03 + dy * dy / 0.12 < 1 { return 1 / 1.2 }
+        return v < 0.25 ? 0.02 : 0.25
+    }
+    func makeMap(_ w: Int, _ h: Int, _ f: (Double, Double) -> Float) -> ApertureDepthMap {
+        ApertureDepthMap(width: w, height: h, values: (0..<(w * h)).map { f((Double($0 % w) + 0.5) / Double(w), (Double($0 / w) + 0.5) / Double(h)) })
+    }
+    let neural = makeMap(518, 392) { (sceneDioptre($0, $1) * 0.7 + 0.1) } // right shape, wrong scale
+    struct Seeded: RandomNumberGenerator { // SplitMix64, so a failure can be reproduced
+        var s: UInt64
+        mutating func next() -> UInt64 {
+            s &+= 0x9E3779B97F4A7C15
+            var z = s
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return z ^ (z >> 31)
+        }
+    }
+    var rng = Seeded(s: 1)
+    func noisyLidar() -> ApertureDepthMap { makeMap(320, 240) { u, v in
+        let d = sceneDioptre(u, v)
+        return d < 0.18 || Float.random(in: 0...1, using: &rng) < 0.1 ? .nan : d * Float.random(in: 0.97...1.03, using: &rng)
+    } }
+    let lidar = noisyLidar()
+    func metres(_ m: ApertureDepthMap?, _ u: Double, _ v: Double) -> Float {
+        m.map { 1 / max(0.01, $0.quantile(0.5, x: u, y: v, w: 0.01, h: 0.01) * ApertureDepthFusion.dioptresPerUnit) } ?? -1
+    }
+    let fused = ApertureDepthFusion.fuse(neural: neural, lidar: lidar)
+    check(abs(metres(fused, 0.45, 0.6) - 1.2) < 0.06 && abs(metres(fused, 0.9, 0.7) - 4) < 0.4, "fusion recovers real distances (\(metres(fused, 0.45, 0.6)) m, \(metres(fused, 0.9, 0.7)) m)")
+    check(metres(fused, 0.5, 0.1) > 12, "beyond LiDAR range the neural map extends the scene")
+    var upright = 0, flipped = 0
+    for seed in 0..<200 {
+        rng = Seeded(s: UInt64(seed))
+        let l = noisyLidar()
+        if abs(metres(ApertureDepthFusion.fuse(neural: neural, lidar: l), 0.45, 0.6) - 1.2) < 0.06 { upright += 1 }
+        if abs(metres(ApertureDepthFusion.fuse(neural: neural, lidar: l.rotated(quarterTurnsCW: 2)), 0.45, 0.6) - 1.2) < 0.06 { flipped += 1 }
+    }
+    check(upright == 200 && flipped == 200, "LiDAR frame orientation is resolved (upright \(upright)/200, upside-down \(flipped)/200)")
+    let noise = makeMap(320, 240) { _, _ in Float.random(in: 0.2...3, using: &rng) }
+    check(ApertureDepthFusion.fuse(neural: neural, lidar: noise) == nil, "LiDAR that contradicts the picture is rejected")
+    check(ApertureDepthFusion.fuse(neural: neural, lidar: makeMap(320, 240) { _, _ in .nan }) == nil, "no LiDAR returns falls back to neural")
+    let plane = ApertureDepthFusion.fuse(neural: makeMap(518, 392) { u, _ in 0.5 + Float(u) * 0.4 }, lidar: makeMap(320, 240) { _, _ in 0.5 })
+    check(plane.map { $0.values.max()! - $0.values.min()! < 0.02 } ?? false, "LiDAR overrules fake relief on a flat wall")
+    let crop = makeMap(40, 30) { u, _ in Float(u) }.centerCropped(aspect: 1)
+    check(crop.width == 30 && crop.height == 30 && abs(crop.values[0] - 5.5 / 40) < 1e-5, "depth crop is centred like the photo")
+
     let wall = ApertureDepthMap(width: 64, height: 64, values: (0..<4096).map { 0.95 + 0.02 * Float($0 % 64) / 64 }).normalized()
     check((wall.values.max()! - wall.values.min()!) < 0.15, "flat wall is not stretched into fake depth")
     let bad = ApertureDepthMap(width: 8, height: 8, values: [.nan] + [Float](repeating: 0, count: 63)).normalized()
@@ -73,6 +145,13 @@ case "test":
     exit(failures == 0 ? 0 : 1)
 case "shader":
     print(ApertureShaders.source)
+case "lights": // <dir> <w> <h>: probe.f32 -> lights.f32
+    let pr = try! Data(contentsOf: URL(fileURLWithPath: a[2] + "/probe.f32")).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    let t0 = Date()
+    let m = ApertureLightMap.detect(probe: pr, width: Int(a[3])!, height: Int(a[4])!)
+    let ms = Date().timeIntervalSince(t0) * 1000
+    write(m.mask.map { Float($0) / 255 }, a[2] + "/lights.f32")
+    print(m.lights.count, String(format: "%.1fms", ms))
 case "fixture":
     let dir = a[2], dw = Int(a[3])!, dh = Int(a[4])!
     var p = ApertureParams(); p.enabled = true; p.style = ApertureStyle(rawValue: a[5])!; p.fStop = Double(a[6])!; p.creative = a[7] == "1"
@@ -86,5 +165,5 @@ case "fixture":
     write([depth.focusDisparity(tap: p.uprightFocus, face: nil), Float(o.blurFraction), Float(ApertureMask.meanOverDisc(mask)), Float(o.catEye),
            Float(o.rayStrength), Float(a[8])!, 0.004, Float(rays.count)] + rays.flatMap { [Float($0.x), Float($0.y)] }, dir + "/params.f32")
 default:
-    print("usage: test | shader | fixture …")
+    print("usage: test | shader | lights … | fixture …")
 }

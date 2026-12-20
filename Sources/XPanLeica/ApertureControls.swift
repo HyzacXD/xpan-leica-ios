@@ -19,12 +19,16 @@ final class ApertureSettings: ObservableObject {
         }
     }
     @Published private(set) var depthState: ApertureDepthEstimator.State = .idle
+    @Published private(set) var usingLiDAR = false
 
     private init() {
         params = UserDefaults.standard.data(forKey: Self.key)
             .flatMap { try? JSONDecoder().decode(ApertureParams.self, from: $0) } ?? ApertureParams()
         ApertureDepthEstimator.shared.onStateChange = { s in
             Task { @MainActor in ApertureSettings.shared.depthState = s }
+        }
+        ApertureDepthEstimator.shared.onLiDARChange = { on in
+            Task { @MainActor in ApertureSettings.shared.usingLiDAR = on }
         }
         if params.enabled { ApertureDepthEstimator.shared.preload() }
     }
@@ -102,6 +106,9 @@ struct ApertureSheet: View {
             styleStrip
             VStack(spacing: 4) {
                 slider("Starburst", \.starburst, 0...1) { "\(Int(($0 * 100).rounded()))" }
+                Text("Rays on lamps and small lights in dim scenes")
+                    .font(.system(size: 10)).foregroundColor(.white.opacity(0.5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 slider("Cat's Eye", \.catEye, 0...1) { "\(Int(($0 * 100).rounded()))" }
                 slider("Rotation", \.rotationDeg, -90...90) { "\(Int($0.rounded()))°" }
             }
@@ -119,7 +126,7 @@ struct ApertureSheet: View {
         switch settings.depthState {
         case .loading: return "Preparing depth model…"
         case .failed: return "Depth unavailable: starbursts only"
-        default: return "\(p.style.title) · \(p.creative ? "Creative" : "Auto")"
+        default: return "\(p.style.title) · \(settings.usingLiDAR ? "LiDAR + AI depth" : "AI depth")"
         }
     }
 

@@ -106,7 +106,8 @@ enum ApertureShaders {
     kernel void ap_prepare(texture2d<float, access::sample> src [[texture(0)]],
                            texture2d<float, access::read> guide [[texture(1)]],
                            texture2d<float, access::sample> person [[texture(2)]],
-                           texture2d<float, access::write> out [[texture(3)]],
+                           texture2d<float, access::sample> lights [[texture(3)]],
+                           texture2d<float, access::write> out [[texture(4)]],
                            constant ApertureUniforms& u [[buffer(0)]],
                            uint2 gid [[thread_position_in_grid]]) {
         float2 size = float2(u.halfW, u.halfH);
@@ -135,17 +136,8 @@ enum ApertureShaders {
         matte *= 1.0f - smoothstep(0.34f, 0.50f, fabs(disparity - u.focus));
         disparity = mix(disparity, u.focus, smoothstep(0.35f, 0.75f, matte));
 
-        // Small isolated lights carry far more energy than a clipped pixel can record; large bright areas do not.
-        float ring = 0.0f;
-        float rr = 0.016f;
-        for (int k = 0; k < 8; ++k) {
-            float a = 0.785398f * float(k) + 0.39f;
-            float2 o = float2(cos(a), sin(a) * u.aspect) * rr;
-            ring += ap_max3(src.sample(linS, uv + o, level(0.0f)).xyz);
-        }
-        ring = ring * 0.125f;
-        float peak = ap_max3(g);
-        float isolated = smoothstep(0.72f, 0.97f, peak) * smoothstep(0.25f, 0.60f, peak - ring);
+        // Detected lights carry far more energy than a clipped pixel can record
+        float isolated = smoothstep(0.72f, 0.97f, ap_max3(g)) * lights.sample(linS, uv, level(0.0f)).x;
         float3 hdr = ap_expand(ap_toLinear(g), u.highlight) * (1.0f + 5.0f * isolated);
         out.write(float4(hdr, ap_coc(disparity, u)), gid);
     }
@@ -308,32 +300,45 @@ enum ApertureShaders {
         out.write(float4(c, alpha), gid);
     }
 
-    // 5. Point lights only: bright AND isolated, so windows and skies do not smear into streaks
+    // 5a. Input for ApertureLightMap.detect: brightest sample and mean luma of every cell
+    kernel void ap_probe(texture2d<float, access::sample> src [[texture(0)]],
+                         texture2d<float, access::write> out [[texture(1)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+        float2 size = float2(float(out.get_width()), float(out.get_height()));
+        float3 best = float3(0.0f);
+        float bestY = -1.0f;
+        float mean = 0.0f;
+        for (int j = 0; j < 4; ++j) {
+            for (int i = 0; i < 4; ++i) {
+                float2 uv = (float2(float(gid.x), float(gid.y)) + (float2(float(i), float(j)) + 0.5f) * 0.25f) / size;
+                float3 c = src.sample(linS, uv, level(0.0f)).xyz;
+                float y = ap_luma(c);
+                mean += y;
+                if (y > bestY) { bestY = y; best = c; }
+            }
+        }
+        out.write(float4(best, mean / 16.0f), gid);
+    }
+
+    // 5b. Streak source: only pixels belonging to detected lights
     kernel void ap_bright(texture2d<float, access::sample> src [[texture(0)]],
-                          texture2d<float, access::write> out [[texture(1)]],
-                          constant ApertureUniforms& u [[buffer(0)]],
+                          texture2d<float, access::sample> lights [[texture(1)]],
+                          texture2d<float, access::write> out [[texture(2)]],
                           uint2 gid [[thread_position_in_grid]]) {
         float2 size = float2(float(out.get_width()), float(out.get_height()));
         float2 p = float2(float(gid.x), float(gid.y));
-        float2 uv = (p + 0.5f) / size;
-        float ring = 0.0f;
-        for (int k = 0; k < 12; ++k) {
-            float a = 0.5235988f * float(k);
-            float rr = (k & 1) == 0 ? 0.016f : 0.028f;
-            ring += ap_max3(src.sample(linS, uv + float2(cos(a), sin(a) * u.aspect) * rr, level(0.0f)).xyz);
-        }
-        ring = ring / 12.0f;
+        float light = lights.sample(linS, (p + 0.5f) / size, level(0.0f)).x;
         float3 acc = float3(0.0f);
-        for (int j = 0; j < 3; ++j) {
-            for (int i = 0; i < 3; ++i) {
-                float2 q = (p + (float2(float(i), float(j)) + 0.5f) / 3.0f) / size;
-                float3 c = src.sample(linS, q, level(0.0f)).xyz;
-                float m = ap_max3(c);
-                float e = smoothstep(0.80f, 0.99f, m) * smoothstep(0.28f, 0.62f, m - ring);
-                acc += ap_toLinear(c) * e;
+        if (light > 0.004f) {
+            for (int j = 0; j < 3; ++j) {
+                for (int i = 0; i < 3; ++i) {
+                    float2 q = (p + (float2(float(i), float(j)) + 0.5f) / 3.0f) / size;
+                    float3 c = src.sample(linS, q, level(0.0f)).xyz;
+                    acc += ap_toLinear(c) * smoothstep(0.80f, 0.97f, ap_max3(c));
+                }
             }
         }
-        out.write(float4(acc / 9.0f, 1.0f), gid);
+        out.write(float4(acc * (light / 9.0f), 1.0f), gid);
     }
 
     // 6. Kawase directional streak; reach grows 4x per pass. Red diffracts slightly farther than blue.

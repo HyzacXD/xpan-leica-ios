@@ -314,6 +314,13 @@ final class CameraEngine: NSObject, ObservableObject {
     private nonisolated(unsafe) var physicalWide: AVCaptureDevice?
     private nonisolated(unsafe) var physicalTele: AVCaptureDevice?
     private nonisolated(unsafe) var physicalFront: AVCaptureDevice?
+    /// Main camera paired with the LiDAR scanner (Pro models). Stands in for `physicalWide` only while the aperture effect is on.
+    private nonisolated(unsafe) var physicalLiDAR: AVCaptureDevice?
+    private nonisolated let lidarWantedBox = OSAllocatedUnfairLock(initialState: false)
+    private nonisolated(unsafe) var lidarZoomOK = true   // sessionQueue
+    private nonisolated(unsafe) var lidarFailed = false  // sessionQueue
+    private nonisolated let depthOutput = AVCaptureDepthDataOutput()
+    private nonisolated let depthQueue = DispatchQueue(label: "com.xpanleica.lidar", qos: .userInitiated)
     private nonisolated(unsafe) var activePhysicalKind: PhysicalLensKind = .wide
     private nonisolated(unsafe) var teleOpticalZoom: CGFloat = 3.0 // Auto-detected from hardware (3.0 = 77mm or 5.0 = 120mm)
     private nonisolated(unsafe) var teleOpticalMM: Int = 77
@@ -460,6 +467,7 @@ final class CameraEngine: NSObject, ObservableObject {
         var rawData: Data?
         var jpegData: Data?
         var timeoutWork: DispatchWorkItem?
+        var metricDepth: ApertureDepthMap? = nil
     }
 
     /// B4: Mutable single-owner payload boxes so input Data / CIImage arrays are released BEFORE full-res grading/finalize!
@@ -605,6 +613,7 @@ final class CameraEngine: NSObject, ObservableObject {
         physicalWide = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
         physicalTele = AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back)
         physicalFront = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+        physicalLiDAR = AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back)
 
         // Probe virtual triple/dual camera ONLY to read the exact factory optical zoom ratio of the Telephoto lens (e.g. 3x vs 5x)!
         if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
@@ -867,6 +876,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     /// Unlocks maximum sensor resolution (48MP on Pro wide sensors) + Apple ProRAW & Bayer RAW on the active physical lens.
     nonisolated private func configurePhotoOutputCapabilities(for dev: AVCaptureDevice) {
+        configureDepthDelivery(for: dev)
         let supportedDims = dev.activeFormat.supportedMaxPhotoDimensions
         if let largest = supportedDims.max(by: { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }) {
             photoOutput.maxPhotoDimensions = largest
@@ -892,10 +902,49 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
+    /// Turns LiDAR depth on or off. Safe to call at any time; a no-op on phones without LiDAR.
+    func setLiDARDepthWanted(_ wanted: Bool) {
+        lidarWantedBox.withLock { $0 = wanted }
+        sessionQueue.async { [weak self] in self?.applyLiDARPreference() }
+    }
+
+    nonisolated private func applyLiDARPreference() {
+        dispatchPrecondition(condition: .onQueue(sessionQueue))
+        guard activePhysicalKind == .wide, let cur = currentDevice,
+              let target = device(for: .wide), target.uniqueID != cur.uniqueID else { return }
+        // Never pull the camera out from under a photo that is still being captured
+        guard currentInFlightSingles() == 0, captureMapLock.withLock({ pendingCaptures.isEmpty }) else {
+            sessionQueue.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.applyLiDARPreference() }
+            return
+        }
+        switchPhysicalLens(to: .wide, localZoom: cur.videoZoomFactor)
+    }
+
+    /// Adds depth delivery while the LiDAR camera is attached and removes every trace of it otherwise.
+    /// Call inside begin/commitConfiguration, after the input is attached.
+    nonisolated private func configureDepthDelivery(for dev: AVCaptureDevice) {
+        let on = dev.deviceType == .builtInLiDARDepthCamera
+        if on {
+            if !session.outputs.contains(depthOutput), session.canAddOutput(depthOutput) {
+                session.addOutput(depthOutput)
+                depthOutput.isFilteringEnabled = false // holes are handled by the fusion, not smoothed over
+                depthOutput.alwaysDiscardsLateDepthData = true
+                depthOutput.setDelegate(self, callbackQueue: depthQueue)
+            }
+        } else if session.outputs.contains(depthOutput) {
+            session.removeOutput(depthOutput)
+        }
+        if photoOutput.isDepthDataDeliverySupported {
+            photoOutput.isDepthDataDeliveryEnabled = on
+        }
+    }
+
     nonisolated private func device(for kind: PhysicalLensKind) -> AVCaptureDevice? {
         switch kind {
         case .ultraWide, .macro: return physicalUW ?? physicalWide
-        case .wide: return physicalWide
+        case .wide:
+            let lidar = lidarZoomOK && !lidarFailed && lidarWantedBox.withLock { $0 }
+            return (lidar ? physicalLiDAR : nil) ?? physicalWide
         case .telephoto: return physicalTele ?? physicalWide
         case .front: return physicalFront
         }
@@ -1052,7 +1101,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private func refreshRotationCoordinatorForActiveDevice() {
         guard previewView.window != nil else { return }
-        let allDevices = [physicalUW, physicalWide, physicalTele, physicalFront].compactMap { $0 }
+        let allDevices = [physicalUW, physicalWide, physicalTele, physicalFront, physicalLiDAR].compactMap { $0 }
         for dev in allDevices {
             let probe = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: previewView.layer)
             let angle = Self.normalizedQuarterTurnAngle(probe.videoRotationAngleForHorizonLevelPreview)
@@ -1275,6 +1324,8 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     nonisolated private func switchPhysicalLens(to kind: PhysicalLensKind, localZoom: CGFloat) {
+        // LiDAR depth only covers the low zoom range; past it the plain main camera takes over (with hysteresis)
+        if kind == .wide { lidarZoomOK = localZoom <= (lidarZoomOK ? 2.1 : 2.01) }
         guard let targetDev = device(for: kind) else { return }
         // H1: never swap physical devices mid-Night/LongExp/Burst capture
         guard !nightActive && !isLongExposureActive() else { return }
@@ -1307,6 +1358,12 @@ final class CameraEngine: NSObject, ObservableObject {
                 videoInput = newIn
                 currentDevice = targetDev
                 activeDeviceIDBox.withLock { $0 = targetDev.uniqueID }
+            } else if targetDev.deviceType == .builtInLiDARDepthCamera {
+                // Could not attach the LiDAR camera: keep the working one and stop trying
+                lidarFailed = true
+                if let old = videoInput, session.canAddInput(old) { session.addInput(old) }
+                session.commitConfiguration()
+                return
             }
             configurePhotoOutputCapabilities(for: targetDev)
             updateVideoConnections()
@@ -1328,6 +1385,10 @@ final class CameraEngine: NSObject, ObservableObject {
         }
 
         configureContinuousAutoFocus(on: targetDev, zoomFactor: localZoom)
+        if kind == .wide, lidarWantedBox.withLock({ $0 }) {
+            // Swapping to the LiDAR twin is invisible to the user, so their manual settings must survive it
+            applyManualParamsOnSessionQueue(lastManualParams, dev: targetDev)
+        }
         onMainAsync {
             self.activePhysicalLensTag = kind.rawValue
         }
@@ -1796,6 +1857,10 @@ final class CameraEngine: NSObject, ObservableObject {
             lines.append(String(format: "Sensor: %@ · f/%.1f · ISO %.0f–%.0f", dev.localizedName, dev.lensAperture, dev.activeFormat.minISO, dev.activeFormat.maxISO))
             lines.append("Max Photo Resolution: \(maxSupportedPhotoDims.width)×\(maxSupportedPhotoDims.height) (~\(activeMaxPhotoMP)MP)")
             lines.append("RAW DNG: \(rawAvailableOnActiveLens ? "Yes" : "No") · Apple ProRAW: \(proRawAvailableOnActiveLens ? "Yes" : "No")")
+        }
+        lines.append("LiDAR: \(physicalLiDAR == nil ? "No" : (currentDevice?.deviceType == .builtInLiDARDepthCamera ? "Active" : "Yes"))")
+        if ApertureSettings.shared.params.enabled {
+            lines.append("Aperture: \(ApertureEngine.shared.diagnostics)")
         }
         lines.append("Normal Capture Engine: \(AppSettings.shared.normalAlgo.label)")
         lines.append("Leica Neural Engine: m9_distill MPSGraph (\(LeicaApkEngine.shared.isNeuralModelReady ? "Loaded 655KB" : "Unavailable")) + FilmInput + B43Tone + MadridShader")
@@ -2386,7 +2451,8 @@ final class CameraEngine: NSObject, ObservableObject {
         captureMapLock.unlock()
         refreshQueueCountUI()
 
-        let useFilmDevelop = !fastMode && !isBurst && activeSingles == 1 && totalPendingCount() <= 1 && AppSettings.shared.captureFX == .filmDevelop
+        // Film Develop holds a frozen frame until the photo is finished, which is too long with the aperture render
+        let useFilmDevelop = !fastMode && !isBurst && !params.aperture.enabled && activeSingles == 1 && totalPendingCount() <= 1 && AppSettings.shared.captureFX == .filmDevelop
         let devToken: Int = jobQueueLock.withLock {
             developSessionToken += 1
             return developSessionToken
@@ -3613,6 +3679,11 @@ final class CameraEngine: NSObject, ObservableObject {
             settings = AVCapturePhotoSettings()
             settings.maxPhotoDimensions = useMaxResolution ? self.maxSupportedPhotoDims : self.standardPhotoDims
             settings.photoQualityPrioritization = clampedPrio
+            if self.photoOutput.isDepthDataDeliveryEnabled {
+                settings.isDepthDataDeliveryEnabled = true
+                settings.isDepthDataFiltered = false
+                settings.embedsDepthDataInPhoto = false
+            }
         }
 
         if self.photoOutput.supportedFlashModes.contains(.on) && self.sessionFlashMode == 1 {
@@ -3919,6 +3990,18 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
     }
 }
 
+// MARK: - LiDAR depth stream (only while the aperture effect is on)
+
+extension CameraEngine: AVCaptureDepthDataOutputDelegate {
+    nonisolated func depthDataOutput(_ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData, timestamp: CMTime, connection: AVCaptureConnection) {
+        autoreleasepool {
+            // Depth arrives in the sensor's own orientation unless the connection already rotates it
+            let remaining = portraitBaseAngleBox.withLock { $0 } - connection.videoRotationAngle
+            ApertureDepthEstimator.shared.submitLiDAR(depthData, nativeToPortrait: Int((remaining / 90).rounded()))
+        }
+    }
+}
+
 // MARK: - AVCapturePhotoCaptureDelegate (Multi-Shot Keyed by uniqueID)
 
 extension CameraEngine: AVCapturePhotoCaptureDelegate {
@@ -3950,12 +4033,18 @@ extension CameraEngine: AVCapturePhotoCaptureDelegate {
             // didFinishCaptureFor will cleanly succeed if JPEG arrived or fail (code 31) if JPEG is absent.
             return
         }
+        // Converted before taking the lock: the capture path must never wait for it
+        let metricDepth: ApertureDepthMap? = photo.isRawPhoto ? nil : photo.depthData.flatMap { depth in
+            let exif = (photo.metadata[kCGImagePropertyOrientation as String] as? NSNumber)?.uint32Value ?? 1
+            return ApertureDepthMap(depth)?.rotated(quarterTurnsCW: ApertureDepthMap.quarterTurns(exif: exif))
+        }
         captureMapLock.lock()
         if var entry = pendingCaptures[uid] {
             if photo.isRawPhoto {
                 entry.rawData = data
             } else {
                 entry.jpegData = data
+                entry.metricDepth = metricDepth
             }
             pendingCaptures[uid] = entry
         }
@@ -3986,6 +4075,8 @@ extension CameraEngine: AVCapturePhotoCaptureDelegate {
             return
         }
         var exif = ImagePipeline.shared.extractExif(from: jpg)
+        exif.metricDepth = entry.metricDepth
+            ?? ApertureDepthEstimator.shared.recentLiDAR(orientation: orientationBox.withLock { $0.rawValue })
         let snapTele = telemetryBox.withLock { $0 }
         if exif.focal35 == nil { exif.focal35 = snapTele.focalMM }
         if exif.iso == nil { exif.iso = Int(snapTele.iso) }

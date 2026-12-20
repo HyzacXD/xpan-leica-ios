@@ -2,7 +2,7 @@
 # Tests the aperture feature without an iPhone or Metal: pure Swift logic, then the real shader source on the CPU.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; src="$here/../../Sources/XPanLeica"; out="${1:-$(mktemp -d)}"; mkdir -p "$out"
-swiftc -O -o "$out/aperture_tool" "$src/ApertureModel.swift" "$src/ApertureShaders.swift" "$here/main.swift"
+swiftc -O -o "$out/aperture_tool" "$src/ApertureModel.swift" "$src/ApertureLights.swift" "$src/ApertureShaders.swift" "$here/main.swift"
 "$out/aperture_tool" test
 "$out/aperture_tool" shader > "$out/shaders.metal"
 # Metal has no implicit double: an unsuffixed literal silently changes types in C++, so reject them

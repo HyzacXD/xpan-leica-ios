@@ -49,12 +49,19 @@ final class ApertureEngine: @unchecked Sendable {
     }
 
     private static let kernelNames = [
-        "ap_guide", "ap_prepare", "ap_reduce", "ap_tiles", "ap_dilate", "ap_gather", "ap_bright", "ap_streak", "ap_composite"
+        "ap_guide", "ap_prepare", "ap_reduce", "ap_tiles", "ap_dilate", "ap_gather", "ap_probe", "ap_bright", "ap_streak", "ap_composite"
     ]
 
+    /// Stills and the viewfinder get their own queue and CIContext, so developing a photo cannot block live frames.
+    private struct Lane {
+        let queue: MTLCommandQueue
+        let context: CIContext
+        let live: Bool
+    }
+
     private let device: MTLDevice?
-    private let queue: MTLCommandQueue?
-    private let ciContext: CIContext?
+    private var stillLane: Lane?
+    private var liveLane: Lane?
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private var psos: [String: MTLComputePipelineState] = [:]
 
@@ -62,19 +69,40 @@ final class ApertureEngine: @unchecked Sendable {
     private var blackTexture: MTLTexture?
 
     private let maskLock = NSLock()
-    private var cachedMask: (key: MaskKey, texture: MTLTexture, mean: Float)?
+    private var cachedMasks: [Bool: (key: MaskKey, texture: MTLTexture, mean: Float)] = [:]
+
+    // Lights found in a recent viewfinder frame; one frame of lag instead of a GPU round trip per frame
+    private let liveLock = NSLock()
+    private let lightQueue = DispatchQueue(label: "com.xpanleica.aperture.lights", qos: .userInitiated)
+    private var liveLights: ApertureLightMap?
+    private var liveLightsTexture: MTLTexture?
+    private var lightsBusy = false
+    private var slowestLiveFrame = 0.0
+    private var lastStillTime = 0.0
+    private var lastError: String?
+
+    /// One line for Settings > hardware report.
+    var diagnostics: String {
+        liveLock.withLock {
+            String(format: "slowest viewfinder frame %.0f ms · last photo %.1f s · %@", slowestLiveFrame * 1000, lastStillTime, lastError ?? "no GPU errors")
+        }
+    }
 
     var isReady: Bool { psos.count == Self.kernelNames.count }
 
     private init() {
         device = LeicaApkEngine.shared.device
-        queue = device?.makeCommandQueue()
-        guard let dev = device else { ciContext = nil; return }
-        ciContext = CIContext(mtlDevice: dev, options: [
-            .workingColorSpace: CGColorSpaceCreateDeviceRGB(),
-            .workingFormat: CIFormat.RGBAh,
-            .cacheIntermediates: false
-        ])
+        guard let dev = device else { return }
+        func lane(live: Bool) -> Lane? {
+            guard let q = dev.makeCommandQueue() else { return nil }
+            return Lane(queue: q, context: CIContext(mtlDevice: dev, options: [
+                .workingColorSpace: CGColorSpaceCreateDeviceRGB(),
+                .workingFormat: CIFormat.RGBAh,
+                .cacheIntermediates: false
+            ]), live: live)
+        }
+        stillLane = lane(live: false)
+        liveLane = lane(live: true)
         if let t = texture(1, 1, .rgba8Unorm, .shared) {
             var zero: UInt32 = 0
             t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &zero, bytesPerRow: 4)
@@ -94,8 +122,13 @@ final class ApertureEngine: @unchecked Sendable {
     // MARK: Public entry point
 
     /// Returns `input` untouched whenever the effect is off or cannot run.
-    func apply(to input: CIImage, params: ApertureParams, iso: Float, isPreview: Bool) -> CIImage {
-        guard params.enabled, isReady else { return input }
+    func apply(to input: CIImage, params: ApertureParams, iso: Float, exposureSec: Double, isPreview: Bool) -> CIImage {
+        guard params.enabled, isReady, let lane = isPreview ? liveLane : stillLane else { return input }
+        let started = CFAbsoluteTimeGetCurrent()
+        defer {
+            let t = CFAbsoluteTimeGetCurrent() - started
+            liveLock.withLock { if isPreview { slowestLiveFrame = max(slowestLiveFrame, t) } else { lastStillTime = t } }
+        }
         let e = input.extent
         let w = Int(e.width.rounded()), h = Int(e.height.rounded())
         guard w > 64, h > 64, w <= 16384, h <= 16384 else { return input }
@@ -111,7 +144,8 @@ final class ApertureEngine: @unchecked Sendable {
         guard scene != nil || wantsStars else { return input }
 
         return autoreleasepool {
-            render(input, width: w, height: h, params: params, optics: optics, scene: scene, stars: wantsStars, iso: iso, isPreview: isPreview)
+            render(input, width: w, height: h, params: params, optics: optics, scene: scene, stars: wantsStars, iso: iso,
+                   ev100: ApertureLightMap.ev100(iso: iso, exposureSec: exposureSec), lane: lane)
         } ?? input
     }
 
@@ -119,14 +153,15 @@ final class ApertureEngine: @unchecked Sendable {
 
     private func render(
         _ input: CIImage, width w: Int, height h: Int, params: ApertureParams, optics: ApertureOptics,
-        scene: ApertureDepthEstimator.Scene?, stars: Bool, iso: Float, isPreview: Bool
+        scene: ApertureDepthEstimator.Scene?, stars: Bool, iso: Float, ev100: Float, lane: Lane
     ) -> CIImage? {
+        let isPreview = lane.live
         // Half-float keeps RAW highlight headroom; very large frames drop to 8-bit to stay clear of jetsam
         let format: MTLPixelFormat = w * h > 20_000_000 ? .bgra8Unorm : .rgba16Float
-        guard let queue = queue,
-              let src = renderToTexture(input, width: w, height: h, format: format),
+        guard let src = renderToTexture(input, width: w, height: h, format: format, lane: lane),
               let out = texture(w, h, format),
               let black = blackTexture else { return nil }
+        let lights = lightTexture(src: src, ev100: ev100, lane: lane)
 
         let rotation = (params.rotationDeg + (isPreview ? params.viewfinderRotationDeg : 0)) * .pi / 180
         var u = Uniforms()
@@ -144,33 +179,33 @@ final class ApertureEngine: @unchecked Sendable {
             u.taps = isPreview ? 96 : 600
             // Re-add roughly the sensor noise the blur averaged away
             u.grain = isPreview ? 0 : min(0.020, 0.0035 * (max(iso, 50) / 100).squareRoot())
-            guard let mask = maskTexture(style: params.style, roundness: optics.roundness, rotation: rotation),
-                  let b = renderBokeh(src: src, scene: scene, mask: mask.texture, maskMean: mask.mean, black: black,
-                                      uniforms: &u, width: hw, height: hh, strips: isPreview ? 1 : 8, queue: queue) else { return nil }
+            guard let mask = maskTexture(style: params.style, roundness: optics.roundness, rotation: rotation, live: isPreview),
+                  let b = renderBokeh(src: src, lights: lights ?? black, scene: scene, mask: mask.texture, maskMean: mask.mean, black: black,
+                                      uniforms: &u, width: hw, height: hh, strips: isPreview ? 1 : 16, lane: lane) else { return nil }
             blurred = b
             u.hasBokeh = 1
         }
 
         var starTex: MTLTexture = black
-        if stars {
+        if stars, let lights = lights {
             let directions = ApertureMask.rayDirections(spec: params.style.spec, rotation: rotation)
-            if let s = renderStars(src: src, directions: directions, uniforms: u, isPreview: isPreview, queue: queue) {
+            if let s = renderStars(src: src, lights: lights, directions: directions, lane: lane) {
                 starTex = s
                 u.rayStrength = Float(optics.rayStrength)
             }
         }
 
-        guard let cb = queue.makeCommandBuffer() else { return nil }
+        guard let cb = lane.queue.makeCommandBuffer() else { return nil }
         encode(cb, "ap_composite", [src, blurred, starTex, out], w, h) { enc in
             enc.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
         }
-        guard finish(cb) else { return nil }
+        guard finish(cb, lane, last: true) else { return nil }
         return LeicaApkEngine.shared.textureToCIImage(out, origin: input.extent.origin)
     }
 
     private func renderBokeh(
-        src: MTLTexture, scene: ApertureDepthEstimator.Scene, mask: MTLTexture, maskMean: Float, black: MTLTexture,
-        uniforms u: inout Uniforms, width hw: Int, height hh: Int, strips: Int, queue: MTLCommandQueue
+        src: MTLTexture, lights: MTLTexture, scene: ApertureDepthEstimator.Scene, mask: MTLTexture, maskMean: Float, black: MTLTexture,
+        uniforms u: inout Uniforms, width hw: Int, height hh: Int, strips: Int, lane: Lane
     ) -> MTLTexture? {
         let d = scene.depth
         let tw = max(1, (hw + 15) / 16), th = max(1, (hh + 15) / 16)
@@ -180,7 +215,7 @@ final class ApertureEngine: @unchecked Sendable {
               let l0 = texture(hw, hh, .rgba16Float), let l1 = texture(w1, h1, .rgba16Float), let l2 = texture(w2, h2, .rgba16Float),
               let t0 = texture(tw, th, .r16Float), let t1 = texture(tw, th, .r16Float),
               let out = texture(hw, hh, .rgba16Float),
-              let cb = queue.makeCommandBuffer() else { return nil }
+              let cb = lane.queue.makeCommandBuffer() else { return nil }
         d.values.withUnsafeBytes { p in
             depthTex.replace(region: MTLRegionMake2D(0, 0, d.width, d.height), mipmapLevel: 0, withBytes: p.baseAddress!, bytesPerRow: d.width * 4)
         }
@@ -188,7 +223,7 @@ final class ApertureEngine: @unchecked Sendable {
         var matteTex = black
         if let matte = scene.personMatte {
             let mw = Int(matte.extent.width), mh = Int(matte.extent.height)
-            if mw > 1, mh > 1, let t = renderToTexture(matte, width: mw, height: mh, format: .bgra8Unorm) {
+            if mw > 1, mh > 1, let t = renderToTexture(matte, width: mw, height: mh, format: .bgra8Unorm, lane: lane) {
                 matteTex = t
                 u.personLock = 1
             }
@@ -198,12 +233,12 @@ final class ApertureEngine: @unchecked Sendable {
         let bind: (MTLComputeCommandEncoder) -> Void = { $0.setBytes(&un, length: MemoryLayout<Uniforms>.stride, index: 0) }
 
         encode(cb, "ap_guide", [src, depthTex, guide], d.width, d.height)
-        encode(cb, "ap_prepare", [src, guide, matteTex, l0], hw, hh, bind)
+        encode(cb, "ap_prepare", [src, guide, matteTex, lights, l0], hw, hh, bind)
         encode(cb, "ap_reduce", [l0, l1], w1, h1)
         encode(cb, "ap_reduce", [l1, l2], w2, h2)
         encode(cb, "ap_tiles", [l2, t0], tw, th)
         encode(cb, "ap_dilate", [t0, t1], tw, th)
-        guard finish(cb) else { return nil }
+        guard finish(cb, lane) else { return nil }
 
         // Full-res gathers are split so no single command buffer can trip the GPU watchdog
         let rows = (hh + strips - 1) / strips
@@ -211,31 +246,30 @@ final class ApertureEngine: @unchecked Sendable {
             let y0 = s * rows
             let count = min(rows, hh - y0)
             guard count > 0 else { break }
-            guard let gcb = queue.makeCommandBuffer() else { return nil }
+            guard let gcb = lane.queue.makeCommandBuffer() else { return nil }
             encode(gcb, "ap_gather", [l0, l1, l2, t1, mask, out], hw, count) { enc in
                 bind(enc)
                 var offset = UInt32(y0)
                 enc.setBytes(&offset, length: 4, index: 1)
             }
-            guard finish(gcb) else { return nil }
+            guard finish(gcb, lane) else { return nil }
         }
         return out
     }
 
     private func renderStars(
-        src: MTLTexture, directions: [(x: Double, y: Double)], uniforms: Uniforms, isPreview: Bool, queue: MTLCommandQueue
+        src: MTLTexture, lights: MTLTexture, directions: [(x: Double, y: Double)], lane: Lane
     ) -> MTLTexture? {
         guard !directions.isEmpty else { return nil }
         let long = max(src.width, src.height)
-        let target = isPreview ? 720 : 1440
+        let target = lane.live ? 720 : 1440
         let scale = min(1, Double(target) / Double(long))
         let w = max(32, Int(Double(src.width) * scale)), h = max(32, Int(Double(src.height) * scale))
         guard let bright = texture(w, h, .rgba16Float),
               let a = texture(w, h, .rgba16Float), let b = texture(w, h, .rgba16Float),
               var acc = texture(w, h, .rgba16Float), var accNext = texture(w, h, .rgba16Float),
-              let cb = queue.makeCommandBuffer() else { return nil }
-        var u = uniforms
-        encode(cb, "ap_bright", [src, bright], w, h) { $0.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0) }
+              let cb = lane.queue.makeCommandBuffer() else { return nil }
+        encode(cb, "ap_bright", [src, lights, bright], w, h)
 
         let falloff = Self.streakFalloff(longEdge: max(w, h))
         let passes = 4
@@ -253,13 +287,69 @@ final class ApertureEngine: @unchecked Sendable {
             }
             swap(&acc, &accNext)
         }
-        return finish(cb) ? acc : nil
+        return finish(cb, lane) ? acc : nil
     }
 
     /// e-folding ray length of 3% of the long edge at any buffer size.
     static func streakFalloff(longEdge: Int) -> Float { exp(-1 / (0.030 * Float(longEdge))) }
     /// Normalizes the streak sum so ray brightness does not depend on buffer resolution.
     static func streakGain(falloff: Float) -> Float { (1 - falloff) * 14 }
+
+    // MARK: Lights
+
+    /// Confidence map of real light sources, or nil when there are none.
+    private func lightTexture(src: MTLTexture, ev100: Float, lane: Lane) -> MTLTexture? {
+        let k = Float(ApertureLightMap.longEdge) / Float(max(src.width, src.height))
+        let w = max(1, Int(Float(src.width) * k)), h = max(1, Int(Float(src.height) * k))
+        if lane.live {
+            let (go, current): (Bool, MTLTexture?) = liveLock.withLock {
+                let g = !lightsBusy
+                if g { lightsBusy = true }
+                return (g, liveLightsTexture)
+            }
+            guard go else { return current }
+            guard let probe = texture(w, h, .rgba32Float, .shared), let cb = lane.queue.makeCommandBuffer() else {
+                liveLock.withLock { lightsBusy = false }
+                return current
+            }
+            encode(cb, "ap_probe", [src, probe], w, h)
+            cb.addCompletedHandler { [self] _ in
+                lightQueue.async { [self] in
+                    var map = detect(probe, ev100: ev100)
+                    liveLock.withLock {
+                        // Fade instead of popping; stale cells are harmless because the pixel must also be bright
+                        if let old = liveLights, old.mask.count == map.mask.count {
+                            for i in map.mask.indices { map.mask[i] = max(map.mask[i], UInt8(Float(old.mask[i]) * 0.7)) }
+                        }
+                        liveLights = map
+                        liveLightsTexture = map.mask.contains { $0 > 3 } ? upload(map) : nil
+                        lightsBusy = false
+                    }
+                }
+            }
+            cb.commit()
+            return current
+        }
+        guard let probe = texture(w, h, .rgba32Float, .shared), let cb = lane.queue.makeCommandBuffer() else { return nil }
+        encode(cb, "ap_probe", [src, probe], w, h)
+        guard finish(cb, lane) else { return nil }
+        let map = detect(probe, ev100: ev100)
+        return map.lights.isEmpty ? nil : upload(map)
+    }
+
+    private func detect(_ probe: MTLTexture, ev100: Float) -> ApertureLightMap {
+        var v = [Float](repeating: 0, count: probe.width * probe.height * 4)
+        v.withUnsafeMutableBytes {
+            probe.getBytes($0.baseAddress!, bytesPerRow: probe.width * 16, from: MTLRegionMake2D(0, 0, probe.width, probe.height), mipmapLevel: 0)
+        }
+        return ApertureLightMap.detect(probe: v, width: probe.width, height: probe.height, ev100: ev100)
+    }
+
+    private func upload(_ map: ApertureLightMap) -> MTLTexture? {
+        let t = texture(map.width, map.height, .r8Unorm, .shared)
+        t?.replace(region: MTLRegionMake2D(0, 0, map.width, map.height), mipmapLevel: 0, withBytes: map.mask, bytesPerRow: map.width)
+        return t
+    }
 
     // MARK: Helpers
 
@@ -270,32 +360,32 @@ final class ApertureEngine: @unchecked Sendable {
         return device?.makeTexture(descriptor: d)
     }
 
-    private func maskTexture(style: ApertureStyle, roundness: Double, rotation: Double) -> (texture: MTLTexture, mean: Float)? {
+    private func maskTexture(style: ApertureStyle, roundness: Double, rotation: Double, live: Bool) -> (texture: MTLTexture, mean: Float)? {
         let key = MaskKey(style: style, roundness: (roundness * 100).rounded() / 100, rotation: (rotation * 1000).rounded() / 1000)
         maskLock.lock()
         defer { maskLock.unlock() }
-        if let c = cachedMask, c.key == key { return (c.texture, c.mean) }
+        if let c = cachedMasks[live], c.key == key { return (c.texture, c.mean) }
         let n = ApertureMask.size
         let bytes = ApertureMask.bake(spec: style.spec, roundness: key.roundness, rotation: key.rotation)
         guard let t = texture(n, n, .r8Unorm, .shared) else { return nil }
         t.replace(region: MTLRegionMake2D(0, 0, n, n), mipmapLevel: 0, withBytes: bytes, bytesPerRow: n)
         let mean = Float(ApertureMask.meanOverDisc(bytes))
-        cachedMask = (key, t, mean)
+        cachedMasks[live] = (key, t, mean)
         return (t, mean)
     }
 
-    private func renderToTexture(_ ci: CIImage, width: Int, height: Int, format: MTLPixelFormat) -> MTLTexture? {
+    private func renderToTexture(_ ci: CIImage, width: Int, height: Int, format: MTLPixelFormat, lane: Lane) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite, .renderTarget]
         d.storageMode = .private
-        guard let ctx = ciContext, let tex = device?.makeTexture(descriptor: d), let cb = queue?.makeCommandBuffer() else { return nil }
+        guard let tex = device?.makeTexture(descriptor: d), let cb = lane.queue.makeCommandBuffer() else { return nil }
         let e = ci.extent
         let dest = CIRenderDestination(width: width, height: height, pixelFormat: format, commandBuffer: cb, mtlTextureProvider: { tex })
         dest.colorSpace = colorSpace
         dest.isFlipped = true // top of the picture at row 0, matching LeicaApkEngine.textureToCIImage
         let shifted = ci.transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
-        guard (try? ctx.startTask(toRender: shifted, from: CGRect(x: 0, y: 0, width: width, height: height), to: dest, at: .zero)) != nil else { return nil }
-        return finish(cb) ? tex : nil
+        guard (try? lane.context.startTask(toRender: shifted, from: CGRect(x: 0, y: 0, width: width, height: height), to: dest, at: .zero)) != nil else { return nil }
+        return finish(cb, lane) ? tex : nil
     }
 
     private func encode(
@@ -310,11 +400,14 @@ final class ApertureEngine: @unchecked Sendable {
         enc.endEncoding()
     }
 
-    private func finish(_ cb: MTLCommandBuffer) -> Bool {
+    /// Live frames only wait once, on their last pass: Metal already orders passes within a queue.
+    private func finish(_ cb: MTLCommandBuffer, _ lane: Lane, last: Bool = false) -> Bool {
         cb.commit()
+        if lane.live && !last { return true }
         cb.waitUntilCompleted()
         if let err = cb.error {
             NSLog("Aperture: GPU pass failed: \(err.localizedDescription)")
+            liveLock.withLock { lastError = err.localizedDescription }
             return false
         }
         return true
