@@ -20,12 +20,21 @@
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "2.0.0-beta1",
-      "versionDate": "2026-12-20T14:29:59Z",
-      "versionDescription": "What's New in Auri v2.0.0-beta1 (Build 17)\n\n1. Virtual Aperture (Photo mode)\n• ƒ-Stop Ruler: Tap the ƒ button beside the flip-camera button, then slide the scale under a fixed needle, with a haptic tick on every stop. Off by default.\n• 15 Bokeh Styles: Round and 5 to 9-blade lenses, creative shapes (8-Pt Star, Cross, Snowflake, Heart, Sparkle) and vintage looks (Ninja Star, Soap Bubble, Swirly, Anamorphic).\n• Sunstars: Rays on lamps and small lights in dim scenes, matched to the chosen aperture blades.\n• Depth: On-device depth model, plus LiDAR distances on Pro iPhones with the main camera (up to 2x, RAW saving off).\n\n2. Night AI Denoise\n• Cleaner Night Photos: An on-device neural network cleans the merged Iro Night stack before tone mapping, and works harder where fewer frames could be merged.\n• Adjustable: Settings → Night AI Denoise, with an Amount slider (on at 85 by default). If the network cannot run, the v1.8.0 denoiser is used instead.\n\n3. New App Icon\n• Fresh Look: New Auri camera icon on the Home Screen and in Feather.\n\nBeta Notes\n• Please Test: LiDAR depth, the viewfinder while Virtual Aperture is on, and the ƒ-stop ruler still need wider testing on real iPhones. For the stable version, use v1.8.0 from Version History.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0-beta1/Auri-iOS-2.0.0-beta1.ipa",
-      "size": 54361118,
+      "version": "2.0.0-beta2",
+      "versionDate": "2026-12-20T15:44:17Z",
+      "versionDescription": "What's New in Auri v2.0.0-beta2 (Build 18)\n\n1. Volume Button Shutter\n• Take Photos with Volume Up or Down: Works like the stock camera. Hold either button for a burst in Normal and Fast modes.\n• Optional: Settings → Volume Button Shutter (on by default). Needs iOS 17.2 or later.\n\n2. Open Auri from Camera Control, Action Button & Shortcuts\n• Camera Control (iOS 18+): Open Auri once and allow camera access, then choose it in Settings → Camera → Camera Control. From a locked iPhone, Face ID is needed before Auri opens.\n• Shortcuts & Action Button (iOS 18+): New \"Open Auri Camera\" action. Assign a shortcut that uses it to the Action button.\n\nBeta Notes\n• Signing: Auri now contains a small Lock Screen extension. Keep it when signing, or Camera Control cannot open the app.\n• Please Test: Opening the app from Camera Control and Shortcuts has not been confirmed on a real iPhone yet.\n• From beta1: Includes Virtual Aperture, Night AI Denoise and the new app icon.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0-beta2/Auri-iOS-2.0.0-beta2.ipa",
+      "size": 42557597,
       "versions": [
+        {
+          "version": "2.0.0-beta2",
+          "date": "2026-12-20T15:44:17Z",
+          "localizedDescription": "What's New in Auri v2.0.0-beta2 (Build 18)\n\n1. Volume Button Shutter\n• Take Photos with Volume Up or Down: Works like the stock camera. Hold either button for a burst in Normal and Fast modes.\n• Optional: Settings → Volume Button Shutter (on by default). Needs iOS 17.2 or later.\n\n2. Open Auri from Camera Control, Action Button & Shortcuts\n• Camera Control (iOS 18+): Open Auri once and allow camera access, then choose it in Settings → Camera → Camera Control. From a locked iPhone, Face ID is needed before Auri opens.\n• Shortcuts & Action Button (iOS 18+): New \"Open Auri Camera\" action. Assign a shortcut that uses it to the Action button.\n\nBeta Notes\n• Signing: Auri now contains a small Lock Screen extension. Keep it when signing, or Camera Control cannot open the app.\n• Please Test: Opening the app from Camera Control and Shortcuts has not been confirmed on a real iPhone yet.\n• From beta1: Includes Virtual Aperture, Night AI Denoise and the new app icon.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0-beta2/Auri-iOS-2.0.0-beta2.ipa",
+          "size": 42557597,
+          "minOSVersion": "17.0",
+          "buildVersion": "18"
+        },
         {
           "version": "2.0.0-beta1",
           "date": "2026-12-20T14:29:59Z",
@@ -157,6 +166,16 @@
   ],
   "news": [
     {
+      "title": "Auri iOS v2.0.0-beta2 (Build 18)",
+      "identifier": "xpan-leica-release-v2.0.0-beta2",
+      "caption": "Volume Button Shutter • Open Auri from Camera Control, Action Button & Shortcuts • Beta Notes",
+      "tintColor": "#E30613",
+      "date": "2026-12-20T15:44:17Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v2.0.0-beta2",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "Auri iOS v2.0.0-beta1 (Build 17)",
       "identifier": "xpan-leica-release-v2.0.0-beta1",
       "caption": "Virtual Aperture (Photo mode) • Night AI Denoise • New App Icon • Beta Notes",
@@ -164,7 +183,7 @@
       "date": "2026-12-20T14:29:59Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v2.0.0-beta1",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "Auri iOS v1.8.0 (Build 16)",
@@ -193,16 +212,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-18T14:58:05Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.7.1-beta1",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "XPan Leica iOS v1.7.0 (Build 12)",
-      "identifier": "xpan-leica-release-v1.7.0",
-      "caption": "Reliable Long Exposure Mode Switching • Centered Bottom Mode Bar & Locked HQ Label • Cleaner Filter Library Copy",
-      "tintColor": "#E30613",
-      "date": "2026-12-18T14:47:10Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.7.0",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
