@@ -15,17 +15,26 @@
       "bundleIdentifier": "com.xpanleica.camera",
       "developerName": "HyzacXD",
       "subtitle": "Leica Color Science, XPan 65:24 & Process Zero RAW Camera",
-      "localizedDescription": "Native SwiftUI + Metal camera and photo lab for iPhone (iOS 17+) featuring authentic Leica M9/M3 color science, neural m9_distill GPU pipeline, XPan 65:24 panoramic capture, Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure Authentic Lighting, OIS Homography Night Mode stacking, Smart Long Exposure, 48MP Ultra Pixel, background burst/processing queue, 251 curated LUTs & looks, and 24 Leica & XPan frames.\n\nTip: To download or downgrade to an older version in Feather, tap Auri → scroll to What's New → Version History → long-press any version and tap Download.",
+      "localizedDescription": "Native SwiftUI + Metal camera and photo lab for iPhone (iOS 17+) featuring authentic Leica M9/M3 color science, neural m9_distill GPU pipeline, XPan 65:24 panoramic capture, Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure Authentic Lighting, Virtual Aperture with shaped bokeh & sunstars, OIS Homography Night Mode stacking with on-device AI denoise, Smart Long Exposure, 48MP Ultra Pixel, background burst/processing queue, 251 curated LUTs & looks, and 24 Leica & XPan frames.\n\nTip: To download or downgrade to an older version in Feather, tap Auri → scroll to What's New → Version History → long-press any version and tap Download.",
       "iconURL": "https://raw.githubusercontent.com/HyzacXD/xpan-leica-ios/main/Resources/AppIcon.png",
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "1.8.0",
-      "versionDate": "2026-12-19T15:30:43Z",
-      "versionDescription": "What's New in Auri v1.8.0 (Build 16)\n\n1. iPhone 17+ Front Square Sensor Rotation Fix\n• Dynamic Rotation Coordinator: Replaced hardcoded 90° viewfinder/capture rotation assumptions with AVCaptureDevice.RotationCoordinator bound to the live portrait preview layer, fixing the 90°-left sideways front selfie preview and capture on iPhone 17+ square sensors while keeping iPhone 16 and earlier models unchanged.\n• Tap-to-Focus & AE/AF Parity: Updated viewfinder-to-sensor coordinate mapping to invert the active sensor's native portrait angle (0° / 90° / 180° / 270°) accurately on every lens.\n\n2. SOTA Metal Multi-Scale Denoiser & Dark-Corner Color Fix\n• 6-Pass GPU Denoiser (IroSotaDenoiser): New single-command-buffer Float16 Metal denoiser combining variance-stabilized Patch Non-Local Means with a 3-scale À-Trous B3-Spline BayesShrink wavelet & luma-guided chroma pyramid across both Iro Night and Long Exposure (with pinpoint star protection).\n• Clean Dark Corners: Eliminated greenish/magenta casts in deep shadows and corners via luminance-anchored black points, radial dark-corner YCoCg cast neutralization, and removal of legacy tint multipliers.\n\n3. Smooth Off-Main-Thread Iro Night & Instant Early Stop\n• Zero UI Hitching: Moved Iro Night frame capture and CIRAWFilter development off @MainActor, added a 12 Hz countdown ticker, and skipped redundant live Metal preview grading while the Night overlay is active.\n• Instant Stop: Pressing the shutter stops Iro Night immediately on touch-down with sub-millisecond task cancellation once at least 1 frame has been captured.\n\n4. Auri & Iro Rebrand, Streamlined Intro Cutscene & Tone Palette Reset\n• Auri & Iro Identity: Rebranded the app display name to Auri and night/engine branding to Iro (while preserving bundle ID and Feather update compatibility).\n• Streamlined Intro Cutscene: Simplified to HOLD TO BEGIN → red-dot transition → Hello, photographer. → focused 3-slide feature tour → straight into the camera.\n• Tone Palette Reset Pill: Added an auto-appearing subtle ↺ Reset pill in the top-right corner of the 2D Tone Palette pad in both Camera and Photo Lab.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v1.8.0/Auri-iOS-1.8.0.ipa",
-      "size": 32361251,
+      "version": "2.0.0-beta1",
+      "versionDate": "2026-12-20T14:29:59Z",
+      "versionDescription": "What's New in Auri v2.0.0-beta1 (Build 17)\n\n1. Virtual Aperture (Photo mode)\n• ƒ-Stop Ruler: Tap the ƒ button beside the flip-camera button, then slide the scale under a fixed needle, with a haptic tick on every stop. Off by default.\n• 15 Bokeh Styles: Round and 5 to 9-blade lenses, creative shapes (8-Pt Star, Cross, Snowflake, Heart, Sparkle) and vintage looks (Ninja Star, Soap Bubble, Swirly, Anamorphic).\n• Sunstars: Rays on lamps and small lights in dim scenes, matched to the chosen aperture blades.\n• Depth: On-device depth model, plus LiDAR distances on Pro iPhones with the main camera (up to 2x, RAW saving off).\n\n2. Night AI Denoise\n• Cleaner Night Photos: An on-device neural network cleans the merged Iro Night stack before tone mapping, and works harder where fewer frames could be merged.\n• Adjustable: Settings → Night AI Denoise, with an Amount slider (on at 85 by default). If the network cannot run, the v1.8.0 denoiser is used instead.\n\n3. New App Icon\n• Fresh Look: New Auri camera icon on the Home Screen and in Feather.\n\nBeta Notes\n• Please Test: LiDAR depth, the viewfinder while Virtual Aperture is on, and the ƒ-stop ruler still need wider testing on real iPhones. For the stable version, use v1.8.0 from Version History.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0-beta1/Auri-iOS-2.0.0-beta1.ipa",
+      "size": 54361118,
       "versions": [
+        {
+          "version": "2.0.0-beta1",
+          "date": "2026-12-20T14:29:59Z",
+          "localizedDescription": "What's New in Auri v2.0.0-beta1 (Build 17)\n\n1. Virtual Aperture (Photo mode)\n• ƒ-Stop Ruler: Tap the ƒ button beside the flip-camera button, then slide the scale under a fixed needle, with a haptic tick on every stop. Off by default.\n• 15 Bokeh Styles: Round and 5 to 9-blade lenses, creative shapes (8-Pt Star, Cross, Snowflake, Heart, Sparkle) and vintage looks (Ninja Star, Soap Bubble, Swirly, Anamorphic).\n• Sunstars: Rays on lamps and small lights in dim scenes, matched to the chosen aperture blades.\n• Depth: On-device depth model, plus LiDAR distances on Pro iPhones with the main camera (up to 2x, RAW saving off).\n\n2. Night AI Denoise\n• Cleaner Night Photos: An on-device neural network cleans the merged Iro Night stack before tone mapping, and works harder where fewer frames could be merged.\n• Adjustable: Settings → Night AI Denoise, with an Amount slider (on at 85 by default). If the network cannot run, the v1.8.0 denoiser is used instead.\n\n3. New App Icon\n• Fresh Look: New Auri camera icon on the Home Screen and in Feather.\n\nBeta Notes\n• Please Test: LiDAR depth, the viewfinder while Virtual Aperture is on, and the ƒ-stop ruler still need wider testing on real iPhones. For the stable version, use v1.8.0 from Version History.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0-beta1/Auri-iOS-2.0.0-beta1.ipa",
+          "size": 54361118,
+          "minOSVersion": "17.0",
+          "buildVersion": "17"
+        },
         {
           "version": "1.8.0",
           "date": "2026-12-19T15:30:43Z",
@@ -148,6 +157,16 @@
   ],
   "news": [
     {
+      "title": "Auri iOS v2.0.0-beta1 (Build 17)",
+      "identifier": "xpan-leica-release-v2.0.0-beta1",
+      "caption": "Virtual Aperture (Photo mode) • Night AI Denoise • New App Icon • Beta Notes",
+      "tintColor": "#E30613",
+      "date": "2026-12-20T14:29:59Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v2.0.0-beta1",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "Auri iOS v1.8.0 (Build 16)",
       "identifier": "xpan-leica-release-v1.8.0",
       "caption": "iPhone 17+ Front Square Sensor Rotation Fix • SOTA Metal Multi-Scale Denoiser & Dark-Corner Color Fix • Smooth Off-Main-Thread Iro Night & Instant Early Stop • Auri & Iro Rebrand, Streamlined Intro Cutscene & Tone Palet…",
@@ -155,7 +174,7 @@
       "date": "2026-12-19T15:30:43Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.8.0",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "Auri iOS v1.8.0-beta2 (Build 15)",
@@ -184,16 +203,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-18T14:47:10Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.7.0",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "XPan Leica iOS v1.6.1 (Build 11)",
-      "identifier": "xpan-leica-release-v1.6.1",
-      "caption": "Night Mode quality & instant shutter recovery • Automatic landscape & portrait orientation switching • Full long-edge XPan 65:24 framing • True initial-burst & aligned HQ / HQ RAW / Ultra Pixel merge • Long Exposure swi…",
-      "tintColor": "#E30613",
-      "date": "2026-12-16T13:47:24Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.6.1",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
