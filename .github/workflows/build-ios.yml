@@ -30,12 +30,8 @@ jobs:
 
       - name: Build release iOS .ipa
         run: |
-          VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
-          xtool dev build --configuration release --ipa
-          mkdir -p dist
-          IPA=$(find . -maxdepth 4 -name "*.ipa" | head -n 1)
-          cp "$IPA" "dist/XPan-Leica-iOS-${VER}.ipa"
-          ls -lh "dist/XPan-Leica-iOS-${VER}.ipa"
+          python3 scripts/package_ipa.py
+          ls -lh dist/*.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4

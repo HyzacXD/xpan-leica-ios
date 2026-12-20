@@ -29,20 +29,18 @@ Before committing or tagging a release:
 
 ## 2. Local Release Build & Bundle Verification
 
-Build the release `.ipa` with `xtool` and verify newly added resources are packaged inside the app bundle:
+Build the release `.ipa` with `scripts/package_ipa.py` and verify newly added resources are packaged inside the app bundle. Do not ship the output of `xtool dev build --ipa`: it lacks the pieces that let Camera Control and Shortcuts open the app.
 
 ```bash
 VER=$(python3 -c 'import plistlib; print(plistlib.load(open("Info.plist","rb"))["CFBundleShortVersionString"])')
-xtool dev build --configuration release --ipa
-mkdir -p dist
-cp xtool/XPanLeica.ipa "dist/XPan-Leica-iOS-${VER}.ipa"
-ls -lh "dist/XPan-Leica-iOS-${VER}.ipa"
+python3 scripts/package_ipa.py
+ls -lh "dist/Auri-iOS-${VER}.ipa"
 ```
 
 Verify critical bundled assets are present inside the `.ipa`:
 
 ```bash
-unzip -l "dist/XPan-Leica-iOS-${VER}.ipa" | grep -E "leica_engine/|luts/catalog\.json" | head -n 40
+unzip -l "dist/Auri-iOS-${VER}.ipa" | grep -E "leica_engine/|luts/catalog\.json" | head -n 40
 ```
 
 > `dist/` and `*.ipa` are gitignored — never commit `.ipa` binaries to git history.
@@ -58,7 +56,7 @@ Follow the repository's conventional commit style matching `git log`:
 - Repo/tooling/docs only: `chore(<scope>): <concise summary>`
 
 ```bash
-git add Sources/ Info.plist Package.swift README.md scripts/ .github/ UPLOAD.md
+git add Sources/ Info.plist LockCapture-Info.plist Package.swift xtool.yml README.md scripts/ .github/ UPLOAD.md
 git status --short          # double-check no scratch files or stray binaries
 git commit -m "feat(v${VER}): <concise summary of changes>"
 git push origin main
@@ -76,7 +74,7 @@ Every GitHub Release must follow these exact conventions so `scripts/generate_re
 |---|---|---|
 | **Tag** | `v<CFBundleShortVersionString>` | `v1.6.0` |
 | **Title** | `XPan Leica iOS v<VER> (Build <BUILD>)` | `XPan Leica iOS v1.6.0 (Build 10)` |
-| **IPA Asset** | `XPan-Leica-iOS-<VER>.ipa` | `XPan-Leica-iOS-1.6.0.ipa` |
+| **IPA Asset** | `Auri-iOS-<VER>.ipa` | `Auri-iOS-1.6.0.ipa` |
 | **Release Notes** | Markdown with `###` section headings | Used to auto-build Feather `news[].caption` |
 
 ### Release Notes Template
@@ -100,7 +98,7 @@ VER=$(python3 -c 'import plistlib; print(plistlib.load(open("Info.plist","rb"))[
 BUILD=$(python3 -c 'import plistlib; print(plistlib.load(open("Info.plist","rb"))["CFBundleVersion"])')
 
 gh release create "v${VER}" \
-  "dist/XPan-Leica-iOS-${VER}.ipa" \
+  "dist/Auri-iOS-${VER}.ipa" \
   --target main \
   --title "XPan Leica iOS v${VER} (Build ${BUILD})" \
   --notes-file /tmp/release_notes.md
@@ -173,17 +171,16 @@ git status --short
 # 3. Build & verify IPA
 VER=$(python3 -c 'import plistlib; print(plistlib.load(open("Info.plist","rb"))["CFBundleShortVersionString"])')
 BUILD=$(python3 -c 'import plistlib; print(plistlib.load(open("Info.plist","rb"))["CFBundleVersion"])')
-xtool dev build --configuration release --ipa
-mkdir -p dist && cp xtool/XPanLeica.ipa "dist/XPan-Leica-iOS-${VER}.ipa"
-unzip -l "dist/XPan-Leica-iOS-${VER}.ipa" | grep -c "leica_engine/"
+python3 scripts/package_ipa.py
+unzip -l "dist/Auri-iOS-${VER}.ipa" | grep -c "leica_engine/"
 
 # 4. Commit & push code + resources (excluding scratch review files)
-git add Sources/ Info.plist Package.swift README.md scripts/ .github/ UPLOAD.md
+git add Sources/ Info.plist LockCapture-Info.plist Package.swift xtool.yml README.md scripts/ .github/ UPLOAD.md
 git commit -m "feat(v${VER}): <summary>"
 git push origin main
 
 # 5. Publish GitHub Release (auto-updates repo.json via GitHub Actions)
-gh release create "v${VER}" "dist/XPan-Leica-iOS-${VER}.ipa" \
+gh release create "v${VER}" "dist/Auri-iOS-${VER}.ipa" \
   --target main \
   --title "XPan Leica iOS v${VER} (Build ${BUILD})" \
   --notes-file /tmp/release_notes.md

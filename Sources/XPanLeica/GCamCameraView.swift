@@ -215,6 +215,10 @@ struct GCamCameraView: View {
             }
         }
         .ignoresSafeArea()
+        .background(
+            CaptureButtonsView(isEnabled: captureButtonsEnabled, onPress: shutterDown) { shutterUp(cancelled: $0) }
+        )
+        .onChange(of: captureButtonsEnabled) { _, on in if !on { shutterUp(cancelled: true) } }
         .onAppear {
             syncRenderParams()
             camera.start()
@@ -1216,9 +1220,56 @@ struct GCamCameraView: View {
         }
     }
 
+    private var shutterStopsCapture: Bool {
+        camera.isCapturing && (activeMode == .night || activeMode == .longExp)
+    }
+
+    /// Volume buttons only act as a shutter while the camera itself is on screen.
+    private var captureButtonsEnabled: Bool {
+        settings.volumeShutter && !showSettings && !showPhotoLab && !showFramePicker
+            && !showFilterLibrary && !showCubeImporter && !showSavePresetPrompt
+    }
+
+    /// Shared by the on-screen shutter and the volume buttons.
+    private func shutterDown() {
+        guard !shutterPressed else { return }
+        shutterPressed = true
+        burstTriggeredThisPress = false
+        stopTriggeredOnDown = false
+        burstArmWork?.cancel()
+        if shutterStopsCapture {
+            // Fire early-stop IMMEDIATELY on touch-down for instant Night / Long Exp responsiveness!
+            stopTriggeredOnDown = true
+            camera.triggerCapture(mode: activeMode)
+        } else if (activeMode == .normal || activeMode == .fast) && !camera.isCapturing {
+            let work = DispatchWorkItem {
+                if shutterPressed {
+                    burstTriggeredThisPress = true
+                    camera.startBurstCapture(mode: activeMode)
+                }
+            }
+            burstArmWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
+        }
+    }
+
+    private func shutterUp(cancelled: Bool = false) {
+        guard shutterPressed else { return }
+        burstArmWork?.cancel()
+        burstArmWork = nil
+        shutterPressed = false
+        if stopTriggeredOnDown {
+            stopTriggeredOnDown = false
+        } else if burstTriggeredThisPress {
+            burstTriggeredThisPress = false
+            camera.stopBurstCapture()
+        } else if !cancelled {
+            camera.triggerCapture(mode: activeMode)
+        }
+    }
+
     private var shutterOrbButton: some View {
-        let isStopAction = camera.isCapturing && (activeMode == .night || activeMode == .longExp)
-        let supportsBurst = (activeMode == .normal || activeMode == .fast) && !camera.isCapturing
+        let isStopAction = shutterStopsCapture
         return ZStack {
             Circle()
                 .fill(Color.white.opacity(0.14))
@@ -1264,40 +1315,8 @@ struct GCamCameraView: View {
         .contentShape(Circle())
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard !shutterPressed else { return }
-                    shutterPressed = true
-                    burstTriggeredThisPress = false
-                    stopTriggeredOnDown = false
-                    burstArmWork?.cancel()
-                    if isStopAction {
-                        // Fire early-stop IMMEDIATELY on touch-down for instant Night / Long Exp responsiveness!
-                        stopTriggeredOnDown = true
-                        camera.triggerCapture(mode: activeMode)
-                    } else if supportsBurst {
-                        let work = DispatchWorkItem {
-                            if shutterPressed {
-                                burstTriggeredThisPress = true
-                                camera.startBurstCapture(mode: activeMode)
-                            }
-                        }
-                        burstArmWork = work
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
-                    }
-                }
-                .onEnded { _ in
-                    burstArmWork?.cancel()
-                    burstArmWork = nil
-                    shutterPressed = false
-                    if stopTriggeredOnDown {
-                        stopTriggeredOnDown = false
-                    } else if burstTriggeredThisPress {
-                        burstTriggeredThisPress = false
-                        camera.stopBurstCapture()
-                    } else {
-                        camera.triggerCapture(mode: activeMode)
-                    }
-                }
+                .onChanged { _ in shutterDown() }
+                .onEnded { _ in shutterUp() }
         )
     }
 

@@ -3,3 +3,6 @@ bundleID: com.xpanleica.camera
 product: XPanLeica
 iconPath: Resources/AppIcon.png
 infoPath: Info.plist
+extensions:
+  - product: LockCapture
+    infoPath: LockCapture-Info.plist

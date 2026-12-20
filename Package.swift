@@ -1,6 +1,11 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+/// iOS finds these symbols by name at run time. Nothing in the code refers to them, so the linker would drop them.
+func keep(_ symbols: String...) -> LinkerSetting {
+    .unsafeFlags(symbols.flatMap { ["-Xlinker", "-u", "-Xlinker", $0] })
+}
+
 let package = Package(
     name: "XPanLeica",
     platforms: [
@@ -10,6 +15,10 @@ let package = Package(
         .library(
             name: "XPanLeica",
             targets: ["XPanLeica"]
+        ),
+        .library(
+            name: "LockCapture",
+            targets: ["LockCapture"]
         )
     ],
     targets: [
@@ -23,7 +32,15 @@ let package = Package(
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
-            ]
+            ],
+            linkerSettings: [keep("_$s9XPanLeica16OpenCameraIntentVMn")]
+        ),
+        .target(
+            name: "LockCapture",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ],
+            linkerSettings: [keep("_main", "_$s11LockCapture16OpenCameraIntentVMn")]
         )
     ]
 )

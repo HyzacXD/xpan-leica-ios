@@ -22,6 +22,7 @@ Or open directly on iPhone (Safari):
 ## Highlights
 - **GCam-Style Vertical Portrait UI** with Dynamic Island clearance, floating EV slider, tap-to-focus, tap-and-hold **AE/AF LOCK**, and always-on continuous **AF-C**.
 - **Forced Physical Telephoto & Manual Macro**: Direct physical lens locking for Ultra-Wide (`0.5×`), Wide (`1×` / `2×`), Telephoto (`3× 77mm` / `5× 120mm`), plus a dedicated manual **Macro** button (zero unwanted auto-macro).
+- **Hardware Buttons**: Volume up or down takes a photo (hold for burst). Camera Control (iOS 18+), the Action button and Shortcuts can open the app.
 - **Curved Semicircle Arc Zoom Wheel**: Swipe up on the lens bar and slide along the curved arc for continuous focal-length scrubbing with haptic optical detents.
 - **Virtual Aperture** (Photo mode): f-stop ruler with haptic stops, depth-aware shaped bokeh and sunstars, with LiDAR-measured distances on Pro iPhones.
 - **251 Filters & 3D LUTs** with grouped sections and pinned **★ Favorites** (Camera + Photo Lab):
@@ -36,7 +37,7 @@ Or open directly on iPhone (Safari):
 ## Build `.ipa` Locally with `xtool`
 
 ```bash
-xtool dev build --configuration release --ipa
+python3 scripts/package_ipa.py
 ```
 
-Output is written to `xtool/XPanLeica.ipa`. Sideload via SideStore, AltStore, Sideloadly, or TrollStore, or run `xtool dev` with an iPhone connected over USB.
+Output is written to `dist/`. Sideload via SideStore, AltStore, Sideloadly, or TrollStore, or run `xtool dev` with an iPhone connected over USB.
