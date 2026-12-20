@@ -2362,7 +2362,8 @@ final class CameraEngine: NSObject, ObservableObject {
     private func captureSingle(fastMode: Bool, mode: CaptureMode, isBurst: Bool) {
         guard !isCapturing else { return }
 
-        let params = renderParams
+        var params = renderParams
+        params.aperture.orientation = orientationBox.withLock { $0.rawValue }
         let algo: NormalAlgo = fastMode ? .hardwareIsp : AppSettings.shared.normalAlgo
         let keepOriginal = AppSettings.shared.keepOriginal
         let saveRawDng = AppSettings.shared.saveRawDng
@@ -3907,7 +3908,8 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
             // Direct off-main-thread Metal render on pre-scaled drawable bounds!
             // Skip redundant GPU preview grading while Night Mode's opaque frozenFrame + dial overlay covers the viewfinder.
             if !nightActive {
-                let params = renderParams
+                var params = renderParams
+                params.aperture.orientation = orientationBox.withLock { $0.rawValue }
                 let iso = telemetryBox.withLock { $0.iso }
                 previewView.renderOffMainThread(rawCI: rawCI) { fittedCI in
                     ImagePipeline.shared.applyGrading(to: fittedCI, params: params, iso: iso, isPreview: true)

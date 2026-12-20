@@ -355,12 +355,17 @@ final class ImagePipeline {
 
     /// Builds a CoreImage graph for either 60fps viewfinder preview (`isPreview == true`) or full-resolution export.
     func applyGrading(
-        to input: CIImage,
+        to ungraded: CIImage,
         params: RenderParams,
         iso: Float = 100,
         isPreview: Bool = false,
         statsOverride: LunaSceneStats? = nil
     ) -> CIImage {
+        // Virtual aperture (bokeh + sunstars) happens "in the lens", before any color science. No-op when off.
+        let input = params.aperture.enabled
+            ? ApertureEngine.shared.apply(to: ungraded, params: params.aperture, iso: iso, isPreview: isPreview)
+            : ungraded
+
         // Fast zero-overhead pass-through when Original with no overlays/adjustments/Authentic Lighting (except full-res night stack!)
         if !params.isNightStack && params.filterKey == "original" && params.leicaStyle == .off && !params.authenticLighting && params.palette.isNeutral && params.adjust.isZero {
             return input

@@ -1,0 +1,75 @@
+// Minimal CPU stand-in for <metal_stdlib>: just enough to compile and run ApertureShaders.source with clang++.
+#pragma once
+#include <cmath>
+#include <cstdint>
+#include <vector>
+#include <algorithm>
+typedef unsigned int uint;
+#define kernel
+#define constant const
+namespace metal {
+struct float2; struct float3; struct float4;
+struct float2 { float x, y; float2() : x(0), y(0) {} explicit float2(float a) : x(a), y(a) {} float2(float a, float b) : x(a), y(b) {} };
+struct float3 { float x, y, z; float3() : x(0), y(0), z(0) {} explicit float3(float a) : x(a), y(a), z(a) {} float3(float a, float b, float c) : x(a), y(b), z(c) {} };
+struct float4 { union { struct { float x, y, z; }; float3 xyz; }; float w;
+  float4() : x(0), y(0), z(0), w(0) {} explicit float4(float a) : x(a), y(a), z(a), w(a) {}
+  float4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {} float4(float3 v, float d) : x(v.x), y(v.y), z(v.z), w(d) {}
+  float4(const float4& o) : x(o.x), y(o.y), z(o.z), w(o.w) {} float4& operator=(const float4& o) { x=o.x; y=o.y; z=o.z; w=o.w; return *this; } };
+struct int2 { int x, y; int2(int a, int b) : x(a), y(b) {} };
+struct uint2 { uint x, y; uint2(uint a, uint b) : x(a), y(b) {} };
+#define OPS(op) \
+ inline float2 operator op(float2 a, float2 b) { return float2(a.x op b.x, a.y op b.y); } \
+ inline float2 operator op(float2 a, float b) { return a op float2(b); } inline float2 operator op(float a, float2 b) { return float2(a) op b; } \
+ inline float3 operator op(float3 a, float3 b) { return float3(a.x op b.x, a.y op b.y, a.z op b.z); } \
+ inline float3 operator op(float3 a, float b) { return a op float3(b); } inline float3 operator op(float a, float3 b) { return float3(a) op b; } \
+ inline float4 operator op(float4 a, float4 b) { return float4(a.x op b.x, a.y op b.y, a.z op b.z, a.w op b.w); } \
+ inline float4 operator op(float4 a, float b) { return a op float4(b); }
+OPS(+) OPS(-) OPS(*) OPS(/)
+#undef OPS
+inline float2 operator-(float2 a) { return float2(-a.x, -a.y); }
+inline float3 operator-(float3 a) { return float3(-a.x, -a.y, -a.z); }
+template <class T, class U> T& operator+=(T& a, U b) { a = a + b; return a; }
+inline float max(float a, float b) { return a > b ? a : b; }
+inline float min(float a, float b) { return a < b ? a : b; }
+inline int max(int a, int b) { return a > b ? a : b; }
+inline int min(int a, int b) { return a < b ? a : b; }
+inline float clamp(float v, float a, float b) { return min(max(v, a), b); }
+inline int clamp(int v, int a, int b) { return min(max(v, a), b); }
+#define EACH3(f, a, b) float3(f(a.x, b.x), f(a.y, b.y), f(a.z, b.z))
+inline float3 max(float3 a, float3 b) { return EACH3(max, a, b); }
+inline float3 min(float3 a, float3 b) { return EACH3(min, a, b); }
+inline float3 clamp(float3 v, float3 a, float3 b) { return min(max(v, a), b); }
+inline float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+inline float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline float length(float2 a) { return std::sqrt(dot(a, a)); }
+inline float mix(float a, float b, float t) { return a + (b - a) * t; }
+inline float3 mix(float3 a, float3 b, float t) { return a + (b - a) * t; }
+inline float smoothstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); }
+inline float fract(float v) { return v - std::floor(v); }
+inline float3 fract(float3 v) { return float3(fract(v.x), fract(v.y), fract(v.z)); }
+inline float pow(float a, float b) { return std::pow(a, b); }
+inline float exp(float a) { return std::exp(a); }
+inline float3 exp(float3 a) { return float3(std::exp(a.x), std::exp(a.y), std::exp(a.z)); }
+inline float log2(float a) { return std::log2(a); }
+inline float sqrt(float a) { return std::sqrt(a); }
+inline float sin(float a) { return std::sin(a); }
+inline float cos(float a) { return std::cos(a); }
+inline float fabs(float a) { return std::fabs(a); }
+inline float floor(float a) { return std::floor(a); }
+enum class coord { normalized }; enum class address { clamp_to_edge }; enum class filter { linear };
+struct sampler { template <class... A> constexpr sampler(A...) {} };
+struct level { explicit level(float) {} };
+enum class access { sample, read, write };
+struct Image { int w = 0, h = 0; std::vector<float4> px; Image() {} Image(int W, int H) : w(W), h(H), px(size_t(W) * H) {} };
+// Reads outside a texture are undefined in Metal, so the shim aborts on them.
+template <class T, access A> struct texture2d { Image* i; texture2d(Image& im) : i(&im) {}
+  uint get_width() const { return i->w; } uint get_height() const { return i->h; }
+  float4& at(int x, int y) const { if (x < 0 || y < 0 || x >= i->w || y >= i->h) __builtin_trap(); return i->px[size_t(y) * i->w + x]; }
+  float4 read(uint2 p) const { static_assert(A != access::write); return at(p.x, p.y); }
+  void write(float4 v, uint2 p) const { static_assert(A == access::write); at(p.x, p.y) = v; }
+  float4 sample(const sampler&, float2 uv, level) const { static_assert(A == access::sample);
+    float x = clamp(uv.x, 0.f, 1.f) * i->w - .5f, y = clamp(uv.y, 0.f, 1.f) * i->h - .5f;
+    int x0 = int(std::floor(x)), y0 = int(std::floor(y)); float fx = x - x0, fy = y - y0;
+    auto g = [&](int a, int b) { return at(clamp(a, 0, i->w - 1), clamp(b, 0, i->h - 1)); };
+    return (g(x0, y0) * (1 - fx) + g(x0 + 1, y0) * fx) * (1 - fy) + (g(x0, y0 + 1) * (1 - fx) + g(x0 + 1, y0 + 1) * fx) * fy; } };
+}

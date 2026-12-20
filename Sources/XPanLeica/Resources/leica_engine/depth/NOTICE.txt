@@ -1,0 +1,4 @@
+DepthAnythingV2SmallF16P6.mlpackage
+Depth Anything V2 (Small) by Lihe Yang et al., Core ML conversion published by Apple:
+https://huggingface.co/apple/coreml-depth-anything-v2-small
+Licensed under the Apache License 2.0 (see LICENSE-Apache-2.0.txt). Unmodified.

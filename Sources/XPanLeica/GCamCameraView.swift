@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct GCamCameraView: View {
     @ObservedObject var settings = AppSettings.shared
     @ObservedObject var catalog = LutCatalog.shared
+    @ObservedObject private var aperture = ApertureSettings.shared
     @StateObject private var camera = CameraEngine()
 
     let onReplayIntro: () -> Void
@@ -22,6 +23,7 @@ struct GCamCameraView: View {
     @State private var libraryInitialCollection: FilterCollection? = nil
     @State private var showProSheet = false
     @State private var showMoreSheet = false
+    @State private var showApertureSheet = false
     @State private var showSettings = false
     @State private var showFramePicker = false
     @State private var showPhotoLab = false
@@ -168,6 +170,22 @@ struct GCamCameraView: View {
                     .zIndex(20)
                 }
 
+                if showApertureSheet {
+                    // Undimmed backdrop: the viewfinder behind the sheet is the live preview of the effect
+                    Color.white.opacity(0.001)
+                        .ignoresSafeArea()
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showApertureSheet = false } }
+                        .zIndex(19)
+                    VStack {
+                        Spacer()
+                        ApertureSheet(settings: aperture) {
+                            withAnimation(.easeOut(duration: 0.2)) { showApertureSheet = false }
+                        }
+                    }
+                    .transition(.move(edge: .bottom))
+                    .zIndex(20)
+                }
+
                 // 5. VERTICAL MODE SPLASH CUTSCENE
                 if let splash = modeSplashText {
                     VerticalModeSplashOverlay(title: splash)
@@ -220,6 +238,8 @@ struct GCamCameraView: View {
             camera.handleModeChanged(to: newMode, manualParams: manualParams)
             syncRenderParams()
         }
+        .onChange(of: aperture.params) { _, _ in syncRenderParams() }
+        .onChange(of: focusPoint) { _, pt in if pt == nil { aperture.clearFocus() } }
         .onChange(of: palette) { _, _ in syncRenderParams() }
         .onChange(of: adjust) { _, _ in syncRenderParams() }
         .onChange(of: manualParams) { _, newVal in
@@ -931,7 +951,7 @@ struct GCamCameraView: View {
                     isFrontCamera: camera.isFrontCamera,
                     hasMacro: camera.hasUltraWideMacro,
                     macroEnabled: camera.macroModeEnabled,
-                    compactLayout: showLongExpMenu,
+                    compactLayout: showLongExpMenu || isPhotoMode,
                     expanded: $zoomDialExpanded,
                     onSelectStop: { idx in
                         AudioHapticsEngine.shared.playFilterTick()
@@ -967,6 +987,16 @@ struct GCamCameraView: View {
                         .opacity(zoomDialExpanded ? 0.01 : (camera.isCapturing ? 0.45 : 1.0))
                         .disabled(zoomDialExpanded || camera.isCapturing)
                         .allowsHitTesting(!zoomDialExpanded && !camera.isCapturing)
+                } else if isPhotoMode {
+                    ApertureDockButton(params: aperture.params) {
+                        AudioHapticsEngine.shared.playFilterTick()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            closeOtherSheets(except: .aperture)
+                            showApertureSheet.toggle()
+                        }
+                    }
+                    .opacity(zoomDialExpanded ? 0.01 : 1.0)
+                    .allowsHitTesting(!zoomDialExpanded)
                 }
             }
             .padding(.horizontal, 8)
@@ -1123,6 +1153,11 @@ struct GCamCameraView: View {
 
     private var isStandardMode: Bool {
         activeMode == .normal || activeMode == .fast
+    }
+
+    /// The PHOTO tab: standard capture at a non-XPan aspect ratio.
+    private var isPhotoMode: Bool {
+        isStandardMode && !settings.body.isXPan
     }
 
     /// Native pop-up submenu for all 6 Ambilight Long Exposure modes, placed right next to the flip camera button.
@@ -1791,12 +1826,13 @@ struct GCamCameraView: View {
 
     // MARK: - Helpers & Choreography
 
-    private enum SheetKind { case filter, pro, more }
+    private enum SheetKind { case filter, pro, more, aperture }
 
     private func closeOtherSheets(except keep: SheetKind) {
         if keep != .filter { showFilterSheet = false }
         if keep != .pro { showProSheet = false }
         if keep != .more { showMoreSheet = false }
+        if keep != .aperture { showApertureSheet = false }
     }
 
     private func sheetBackdrop(onTap: @escaping () -> Void) -> some View {
@@ -1880,6 +1916,7 @@ struct GCamCameraView: View {
         focusDimmed = false
         focusPoint = pt
         camera.tapToFocus(at: pt, in: size)
+        aperture.setFocus(pt, in: size)
         scheduleFocusReticleDim()
     }
 
@@ -1893,6 +1930,7 @@ struct GCamCameraView: View {
         focusDimmed = false
         focusPoint = pt
         camera.lockAeAf(at: pt, in: size)
+        aperture.setFocus(pt, in: size)
         showToast("AE/AF LOCK — Tap screen to unlock")
     }
 
@@ -1987,6 +2025,7 @@ struct GCamCameraView: View {
             zoomRatio: Float(max(0.5, camera.currentZoom)),
             palette: palette,
             adjust: adjust,
+            aperture: aperture.active(inPhotoMode: isPhotoMode),
             body: settings.body,
             frameStyle: settings.frameStyle,
             autoFrame: settings.autoFrame,

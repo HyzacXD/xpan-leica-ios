@@ -669,6 +669,7 @@ struct RenderParams: Equatable {
     var zoomRatio: Float = 1.0
     var palette: PaletteSelection = PaletteSelection()
     var adjust: ColorAdjust = ColorAdjust()
+    var aperture: ApertureParams = ApertureParams()
     var body: CaptureBody = .photo43
     var frameStyle: FrameStyle = .none
     var autoFrame: Bool = false
