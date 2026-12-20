@@ -10,6 +10,7 @@ PHOTO tab → `ƒ` button beside the flip-camera button → bottom sheet. Off by
 | `ApertureLights.swift` | Decides which bright spots are real lights. Foundation only, unit tested. |
 | `ApertureDepth.swift` | Depth Anything V2 Small (Core ML), LiDAR input, Vision faces and person matte. |
 | `ApertureControls.swift` | Settings store, dock button, sheet. |
+| `ApertureRuler.swift` | ƒ-stop ruler: fixed needle, sliding scale, haptic tick on every stop. |
 
 Hooks in existing files: `RenderParams.aperture`, `ExifMetadata.metricDepth`, the first lines of
 `ImagePipeline.applyGrading`, the button/sheet in `GCamCameraView`, and in `CameraEngine` two orientation stamps plus the

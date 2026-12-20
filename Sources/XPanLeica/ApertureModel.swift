@@ -174,6 +174,47 @@ struct ApertureOptics: Equatable, Sendable {
     }
 }
 
+// MARK: - Ruler scale (evenly spaced stops, continuous in between)
+
+enum ApertureRulerScale {
+    static let maxPosition = Double(ApertureParams.stops.count - 1)
+
+    /// Rounded to what the label shows, so equal labels always render equally.
+    static func fStop(at position: Double) -> Double {
+        let stops = ApertureParams.stops
+        let p = max(0, min(maxPosition, position))
+        let i = min(stops.count - 2, Int(p))
+        let f = stops[i] * pow(stops[i + 1] / stops[i], p - Double(i))
+        return f >= 9.95 ? f.rounded() : (f * 10).rounded() / 10
+    }
+
+    static func position(of fStop: Double) -> Double {
+        let stops = ApertureParams.stops
+        let f = max(stops[0], min(stops[stops.count - 1], fStop))
+        let i = min(stops.count - 2, (stops.lastIndex { $0 <= f }) ?? 0)
+        return Double(i) + log(f / stops[i]) / log(stops[i + 1] / stops[i])
+    }
+
+    /// Clamped position for a raw scroll offset. Scroll views round to whole pixels, so "on a stop" needs a little slack.
+    static func position(scrolled raw: Double) -> Double {
+        let p = max(0, min(maxPosition, raw))
+        return abs(p - p.rounded()) < 0.015 ? p.rounded() : p
+    }
+
+    /// True when moving from `a` to `b` passes or lands on a stop; leaving one does not count.
+    static func crossesStop(from a: Double, to b: Double) -> Bool {
+        b > a ? b.rounded(.down) > a.rounded(.down) : b.rounded(.up) < a.rounded(.up)
+    }
+
+    /// Where the ruler comes to rest: on the stop when close to one, otherwise where it was left.
+    static func settled(_ position: Double) -> Double {
+        let p = max(0, min(maxPosition, position))
+        return abs(p - p.rounded()) < 0.2 ? p.rounded() : p
+    }
+
+    static func label(_ f: Double) -> String { f >= 10 ? String(format: "%.0f", f) : String(format: "%.1f", f) }
+}
+
 // MARK: - Aperture mask
 
 enum ApertureMask {

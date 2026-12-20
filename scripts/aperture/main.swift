@@ -57,6 +57,17 @@ func runTests() {
         } }
         check(same, "orientation \(o): tap point and depth map rotate together")
     }
+    // --- ruler
+    typealias RS = ApertureRulerScale
+    check(ApertureParams.stops.enumerated().allSatisfy { RS.fStop(at: Double($0.offset)) == $0.element && abs(RS.position(of: $0.element) - Double($0.offset)) < 1e-9 }, "every stop sits on its own mark")
+    let sweep = (0...900).map { RS.fStop(at: Double($0) / 100) }
+    check(zip(sweep, sweep.dropFirst()).allSatisfy { $0 <= $1 } && sweep.allSatisfy { RS.fStop(at: RS.position(of: $0)) == $0 }, "ruler is monotonic and round-trips")
+    check(RS.fStop(at: -3) == 1.2 && RS.fStop(at: 99) == 16, "ruler clamps past its ends")
+    check(RS.crossesStop(from: 2.9, to: 3.0) && RS.crossesStop(from: 3.1, to: 3.0) && RS.crossesStop(from: 2.9, to: 3.2) && RS.crossesStop(from: 3.2, to: 2.9), "tick when reaching or passing a stop")
+    check(!RS.crossesStop(from: 3.0, to: 3.1) && !RS.crossesStop(from: 3.0, to: 2.9) && !RS.crossesStop(from: 3.2, to: 3.6) && !RS.crossesStop(from: 3, to: 3), "no tick when leaving a stop or between stops")
+    check(RS.crossesStop(from: 2.9, to: RS.position(scrolled: 3 - 0.33 / 58)) && !RS.crossesStop(from: RS.position(scrolled: 3 - 0.33 / 58), to: 3.1), "pixel rounding neither loses nor delays a tick")
+    check(RS.settled(3.15) == 3 && RS.settled(2.85) == 3 && RS.settled(3.5) == 3.5 && RS.settled(12) == 9, "settles on a nearby stop only")
+
     // --- light detection
     func probe(_ bg: Float, ev: Float? = nil, _ paint: (Int, Int) -> (Float, Float, Float)?) -> ApertureLightMap {
         let w = 640, h = 480

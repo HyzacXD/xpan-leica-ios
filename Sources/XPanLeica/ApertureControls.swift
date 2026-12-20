@@ -122,7 +122,7 @@ struct ApertureSheet: View {
     }
 
     private var status: String {
-        guard p.enabled else { return "Pick an ƒ-stop to turn on" }
+        guard p.enabled else { return "Slide to turn on" }
         switch settings.depthState {
         case .loading: return "Preparing depth model…"
         case .failed: return "Depth unavailable: starbursts only"
@@ -154,30 +154,29 @@ struct ApertureSheet: View {
     }
 
     private var fStopDial: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(ApertureParams.stops, id: \.self) { stop in
-                        let on = p.enabled && p.fStop == stop
-                        Button {
-                            AudioHapticsEngine.shared.playFilterTick()
-                            settings.params.fStop = stop
-                            settings.params.enabled = true
-                        } label: {
-                            Text(stop >= 10 ? String(format: "%.0f", stop) : String(format: "%.1f", stop))
-                                .font(.system(size: 14, weight: on ? .black : .semibold, design: .rounded))
-                                .foregroundColor(on ? .black : .white.opacity(0.85))
-                                .frame(width: 46, height: 38)
-                                .background(on ? XPanTheme.orange : Color.white.opacity(0.08))
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
-                        .id(stop)
-                        .accessibilityLabel("f \(stop)")
-                    }
-                }
-                .padding(.horizontal, 16)
+        VStack(spacing: 4) {
+            Text(p.fLabel)
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(p.enabled ? XPanTheme.amber : .white.opacity(0.6))
+                .accessibilityHidden(true)
+            ApertureRuler(fStop: p.fStop) { f in
+                var next = settings.params
+                next.fStop = f
+                next.enabled = true
+                settings.params = next
             }
-            .onAppear { proxy.scrollTo(p.fStop, anchor: .center) }
+            .frame(height: 46)
+            .opacity(p.enabled ? 1 : 0.6)
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.16),
+                                         .init(color: .black, location: 0.84), .init(color: .clear, location: 1)],
+                                 startPoint: .leading, endPoint: .trailing))
+            .overlay(alignment: .bottom) {
+                Capsule()
+                    .fill(XPanTheme.orange)
+                    .frame(width: 3, height: 26)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
