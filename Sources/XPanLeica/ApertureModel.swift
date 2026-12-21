@@ -111,6 +111,8 @@ struct ApertureParams: Equatable, Codable, Sendable {
     var orientation: Int = 0
     /// LiDAR disparity (1/m) of this very photo, gravity-upright. Never persisted.
     var metricDepth: ApertureDepthMap? = nil
+    /// Digital zoom of the frame `metricDepth` (or the live LiDAR stream) belongs to: depth is not cropped by zoom. Never persisted.
+    var depthZoom: Double = 1
 
     private enum CodingKeys: String, CodingKey {
         case enabled, fStop, style, creative, starburst, catEye, rotationDeg, focusX, focusY, orientation
@@ -131,6 +133,13 @@ struct ApertureParams: Equatable, Codable, Sendable {
         case 3: return (1 - x, 1 - y)
         default: return (x, y)
         }
+    }
+
+    /// Same subject when the preview was mirrored but the photo is not (or the other way round).
+    func mirroredFocus() -> ApertureParams {
+        var p = self
+        p.focusX = focusX.map { 1 - $0 }
+        return p
     }
 
     /// Clockwise degrees that turn an upright shape into the portrait-locked viewfinder.
@@ -155,6 +164,13 @@ struct ApertureOptics: Equatable, Sendable {
     private static func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
         let t = max(0, min(1, (x - a) / (b - a)))
         return t * t * (3 - 2 * t)
+    }
+
+    /// Size of the blur layer: half the photo, capped at 2048 px. The cap keeps foreground blur inside the reach of
+    /// `ap_dilate` and a 48 MP photo inside the memory limit; sharp areas always come from the full-size original.
+    static func bokehBuffer(width: Int, height: Int) -> (width: Int, height: Int) {
+        let scale = min(0.5, 2048 / Double(max(width, height, 1)))
+        return (max(32, Int((Double(width) * scale).rounded())), max(32, Int((Double(height) * scale).rounded())))
     }
 
     static func resolve(_ p: ApertureParams) -> ApertureOptics {
@@ -396,12 +412,14 @@ struct ApertureDepthMap: Equatable, Sendable {
         return ApertureDepthMap(width: W, height: H, values: out)
     }
 
-    /// Same centred crop the photo gets for 3:2, 16:9 and 1:1.
-    func centerCropped(aspect: Double) -> ApertureDepthMap {
-        let own = Double(width) / Double(height)
-        guard aspect > 0, abs(own - aspect) / own > 0.01 else { return self }
-        let cw = own > aspect ? max(1, Int((Double(height) * aspect).rounded())) : width
-        let ch = own > aspect ? height : max(1, Int((Double(width) / aspect).rounded()))
+    /// Same centred crop the photo gets: first the digital zoom (the depth map keeps the full field), then 3:2, 16:9 or 1:1.
+    func centerCropped(aspect: Double, zoom: Double = 1) -> ApertureDepthMap {
+        let z = zoom.isFinite && zoom > 1.01 ? zoom : 1
+        let w = Double(width) / z, h = Double(height) / z, own = w / h
+        let keepAspect = !(aspect > 0) || abs(own - aspect) / own <= 0.01
+        guard z > 1 || !keepAspect else { return self }
+        let cw = min(width, max(1, Int((keepAspect || own <= aspect ? w : h * aspect).rounded())))
+        let ch = min(height, max(1, Int((keepAspect || own > aspect ? h : w / aspect).rounded())))
         let x0 = (width - cw) / 2, y0 = (height - ch) / 2
         var out: [Float] = []
         out.reserveCapacity(cw * ch)

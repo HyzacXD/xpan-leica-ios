@@ -69,14 +69,14 @@ func runTests() {
     check(RS.settled(3.15) == 3 && RS.settled(2.85) == 3 && RS.settled(3.5) == 3.5 && RS.settled(12) == 9, "settles on a nearby stop only")
 
     // --- light detection
-    func probe(_ bg: Float, ev: Float? = nil, _ paint: (Int, Int) -> (Float, Float, Float)?) -> ApertureLightMap {
+    func probe(_ bg: Float, ev: Float? = nil, previous: [ApertureLight] = [], _ paint: (Int, Int) -> (Float, Float, Float)?) -> ApertureLightMap {
         let w = 640, h = 480
         var v = [Float](repeating: 0, count: w * h * 4)
         for y in 0..<h { for x in 0..<w {
             let c = paint(x, y) ?? (bg, bg, bg), i = (y * w + x) * 4
             v[i] = c.0; v[i + 1] = c.1; v[i + 2] = c.2; v[i + 3] = 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2
         } }
-        return ApertureLightMap.detect(probe: v, width: w, height: h, ev100: ev)
+        return ApertureLightMap.detect(probe: v, width: w, height: h, ev100: ev, previousLights: previous)
     }
     func lamp(_ x: Int, _ y: Int) -> (Float, Float, Float)? {
         let d = (Float((x - 300) * (x - 300) + (y - 200) * (y - 200))).squareRoot()
@@ -90,6 +90,63 @@ func runTests() {
     check(probe(0.1) { x, y in (200..<206).contains(x) && (100..<300).contains(y) ? (1, 1, 1) : nil }.lights.isEmpty, "bright edge is not a light")
     check(probe(0.1) { x, y in (200..<208).contains(x) && (100..<108).contains(y) ? (1, 1, 1) : nil }.lights.isEmpty, "small hard-edged label is not a light")
     check(probe(0.1) { x, y in (200..<208).contains(x) && (100..<108).contains(y) ? (1, 0.1, 0.1) : nil }.lights.isEmpty, "red object is not a light")
+    // Hysteresis: a lamp whose glow hovers at the threshold keeps its star, but never gets one from nothing
+    func faint(_ glow: Float) -> (Int, Int) -> (Float, Float, Float)? {
+        { x, y in
+            let d = (Float((x - 300) * (x - 300) + (y - 200) * (y - 200))).squareRoot()
+            let g = d < 4 ? 1 : 0.10 + glow * exp(-(d - 4) / 6)
+            return (g, g, g)
+        }
+    }
+    let seen = ApertureLight(x: 302.0 / 640, y: 201.0 / 480, radius: 0.006, strength: 0.3)
+    let elsewhere = ApertureLight(x: 0.9, y: 0.9, radius: 0.006, strength: 0.3)
+    let marginal = stride(from: Float(0.02), to: 0.30, by: 0.004).filter { probe(0.10, faint($0)).lights.isEmpty && !probe(0.10, previous: [seen], faint($0)).lights.isEmpty }
+    check(marginal.count >= 2, "a light seen in the last frame survives a dip below the entry threshold (\(marginal.count) steps)")
+    check(marginal.allSatisfy { probe(0.10, previous: [elsewhere], faint($0)).lights.isEmpty }, "a light elsewhere in the last frame does not relax this one")
+    check(probe(0.10, previous: [seen]) { _, _ in nil }.lights.isEmpty, "a light that is gone does not linger")
+    let kept = probe(0.08, previous: [seen], lamp).lights
+    check(kept.count == 1 && abs(kept[0].x - 300.5 / 640) < 0.004, "a moving light is reported where it is now, not where it was")
+
+    // White text on a dark screen: strokes 2 cells wide, softened by the lens, in lines like a chat or a terminal
+    func text(_ x: Int, _ y: Int, pitch: Int, glyph: Int, line: Int, soft: Float) -> (Float, Float, Float)? {
+        guard (180..<460).contains(x), (140..<340).contains(y) else { return nil }
+        func ink(_ x: Int, _ y: Int) -> Bool {
+            let gx = x / pitch, gy = y / line, u = x % pitch, v = y % line
+            guard u < glyph, v < glyph + 1 else { return false }
+            let h = (gx &* 73856093) ^ (gy &* 19349663)
+            if h % 7 == 0 { return false } // word gaps
+            return (h >> ((u / 2) + (v / 2) * 2)) & 1 == 1 // blocky pseudo letters
+        }
+        if ink(x, y) { return (1, 1, 1) }
+        let near = [(-1, 0), (1, 0), (0, -1), (0, 1)].filter { ink(x + $0.0, y + $0.1) }.count
+        let g = 0.08 + soft * Float(near)
+        return (g, g, g)
+    }
+    for (pitch, glyph, line) in [(5, 4, 8), (6, 4, 9), (7, 5, 11), (8, 6, 12)] {
+        for soft in [Float(0), 0.08, 0.16] {
+            let n = probe(0.08) { text($0, $1, pitch: pitch, glyph: glyph, line: line, soft: soft) }.lights.count
+            check(n == 0, "white text on a dark screen is not a light (pitch \(pitch), blur \(soft): \(n))")
+        }
+    }
+    // A string of small bulbs is a cluster too, but every bulb glows and has dark space around it
+    let bulbs = probe(0.06) { x, y in
+        var g: Float = 0.06
+        for k in 0..<8 {
+            let dx = Float(x - (120 + k * 34)), dy = Float(y - (200 + (k % 2) * 6)), d = (dx * dx + dy * dy).squareRoot()
+            g = max(g, d < 2 ? 1 : 0.06 + 0.55 * exp(-(d - 2) / 4))
+        }
+        return (g, g, g)
+    }
+    check(bulbs.lights.count == 8, "a string of small bulbs keeps every star (\(bulbs.lights.count)/8)")
+    let cluster = probe(0.06) { x, y in
+        var g: Float = 0.06
+        for k in 0..<6 {
+            let dx = Float(x - (200 + (k % 3) * 16)), dy = Float(y - (200 + (k / 3) * 16)), d = (dx * dx + dy * dy).squareRoot()
+            g = max(g, d < 2 ? 1 : 0.06 + 0.55 * exp(-(d - 2) / 3))
+        }
+        return (g, g, g)
+    }
+    check(cluster.lights.count == 6, "a chandelier is not mistaken for text (\(cluster.lights.count)/6)")
     check(ApertureLightMap.ev100(iso: 50, exposureSec: 1.0 / 2000) > 12 && ApertureLightMap.ev100(iso: 1600, exposureSec: 1.0 / 30) < 4, "EV separates day from night")
 
     // --- LiDAR fusion: subject at 1.2 m, wall at 4 m, sky beyond LiDAR range
@@ -139,6 +196,32 @@ func runTests() {
     check(plane.map { $0.values.max()! - $0.values.min()! < 0.02 } ?? false, "LiDAR overrules fake relief on a flat wall")
     let crop = makeMap(40, 30) { u, _ in Float(u) }.centerCropped(aspect: 1)
     check(crop.width == 30 && crop.height == 30 && abs(crop.values[0] - 5.5 / 40) < 1e-5, "depth crop is centred like the photo")
+
+    // Digital zoom: the depth camera still sees the whole wide field, the photo only its centre
+    let wide = makeMap(400, 300) { u, _ in Float(u) }
+    let z2 = wide.centerCropped(aspect: 4.0 / 3, zoom: 2)
+    check(z2.width == 200 && z2.height == 150 && abs(z2.values[0] - 100.5 / 400) < 1e-5 && abs(z2.values[199] - 299.5 / 400) < 1e-5, "2x zoom keeps the centre half of the depth map")
+    let z15 = wide.centerCropped(aspect: 1, zoom: 1.5)
+    check(z15.width == 200 && z15.height == 200 && abs(z15.values[0] - 100.5 / 400) < 0.004, "zoom crop and aspect crop combine")
+    check(wide.centerCropped(aspect: 4.0 / 3, zoom: 1.0) == wide && wide.centerCropped(aspect: 4.0 / 3, zoom: 1.005) == wide, "no zoom leaves the map alone")
+    check(wide.centerCropped(aspect: 4.0 / 3, zoom: 0.5) == wide && wide.centerCropped(aspect: 4.0 / 3, zoom: .nan) == wide, "a nonsense zoom is ignored")
+    rng = Seeded(s: 7)
+    let zoomedNeural = makeMap(518, 392) { sceneDioptre(0.25 + $0 / 2, 0.25 + $1 / 2) * 0.7 + 0.1 }
+    let zoomFused = ApertureDepthFusion.fuse(neural: zoomedNeural, lidar: noisyLidar().centerCropped(aspect: 4.0 / 3, zoom: 2))
+    check(abs(metres(zoomFused, 0.4, 0.7) - 1.2) < 0.08 && abs(metres(zoomFused, 0.92, 0.7) - 4) < 0.5, "fusion lines up at 2x zoom")
+
+    // Foreground blur must stay inside what ap_dilate can spread (5 tiles of 16 px, minus one block)
+    for (w, h) in [(8064, 6048), (6048, 8064), (5712, 4284), (4032, 3024), (1080, 810), (8064, 2977)] {
+        let b = ApertureOptics.bokehBuffer(width: w, height: h)
+        var wideOpen = ApertureParams(); wideOpen.fStop = 1.2
+        let reach = ApertureOptics.resolve(wideOpen).blurFraction * Double(max(b.width, b.height)) * 0.75
+        check(max(b.width, b.height) <= 2048 && reach <= 64 && abs(Double(b.width) / Double(b.height) - Double(w) / Double(h)) < 0.01, "\(w)x\(h): bokeh buffer \(b.width)x\(b.height), reach \(Int(reach)) px")
+    }
+    check(ApertureOptics.bokehBuffer(width: 4032, height: 3024) == (2016, 1512), "12 MP still blurs at half size")
+
+    // Focus follows the subject when the crop changes; mirrored previews flip left and right
+    var tap = ApertureParams(); tap.focusX = 0.2; tap.focusY = 0.3
+    check(tap.mirroredFocus().focusX == 0.8 && tap.mirroredFocus().focusY == 0.3 && ApertureParams().mirroredFocus().focusX == nil, "mirroring flips the tap left to right")
 
     let wall = ApertureDepthMap(width: 64, height: 64, values: (0..<4096).map { 0.95 + 0.02 * Float($0 % 64) / 64 }).normalized()
     check((wall.values.max()! - wall.values.min()!) < 0.15, "flat wall is not stretched into fake depth")

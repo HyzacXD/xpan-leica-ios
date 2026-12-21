@@ -5,6 +5,7 @@ struct GCamCameraView: View {
     @ObservedObject var settings = AppSettings.shared
     @ObservedObject var catalog = LutCatalog.shared
     @ObservedObject private var aperture = ApertureSettings.shared
+    @ObservedObject private var library = AuriLibraryStore.shared
     @StateObject private var camera = CameraEngine()
 
     let onReplayIntro: () -> Void
@@ -245,6 +246,9 @@ struct GCamCameraView: View {
         .onChange(of: aperture.params) { _, _ in syncRenderParams() }
         .onChange(of: wantsLiDAR, initial: true) { _, on in camera.setLiDARDepthWanted(on) }
         .onChange(of: focusPoint) { _, pt in if pt == nil { aperture.clearFocus() } }
+        .onChange(of: camera.activePhysicalLensTag) { _, _ in lensDidChange() }
+        .onChange(of: camera.isFrontCamera) { _, _ in lensDidChange() }
+        .onChange(of: camera.currentAperture) { _, _ in syncRenderParams() }
         .onChange(of: palette) { _, _ in syncRenderParams() }
         .onChange(of: adjust) { _, _ in syncRenderParams() }
         .onChange(of: manualParams) { _, newVal in
@@ -304,9 +308,10 @@ struct GCamCameraView: View {
             )
         }
         .fullScreenCover(isPresented: $showPhotoLab) {
-            PhotoLabView(
-                initialImage: camera.lastCapturedFull,
-                initialExif: camera.lastCapturedExif
+            AuriLabRootView(
+                // With the library switched off, the last capture can still be graded until the app closes
+                sessionImage: settings.saveToAuriLibrary ? nil : camera.lastCapturedFull,
+                sessionExif: camera.lastCapturedExif
             )
         }
         .fileImporter(
@@ -727,7 +732,7 @@ struct GCamCameraView: View {
                             .foregroundColor(.gray)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 28)
-                        Button("Open Photo Lab") { showPhotoLab = true }
+                        Button("Open Auri Lab") { showPhotoLab = true }
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 18)
@@ -1016,7 +1021,7 @@ struct GCamCameraView: View {
                     showPhotoLab = true
                 } label: {
                     ZStack {
-                        if let thumb = camera.lastSavedThumbnail {
+                        if let thumb = camera.lastSavedThumbnail ?? library.latestThumbnail {
                             Image(uiImage: thumb)
                                 .resizable()
                                 .scaledToFill()
@@ -1959,6 +1964,15 @@ struct GCamCameraView: View {
         showToast("AE/AF LOCK — Tap screen to unlock")
     }
 
+    /// The tapped point belongs to the old lens' picture.
+    private func lensDidChange() {
+        focusDimWork?.cancel()
+        focusPoint = nil
+        focusDimmed = false
+        aperture.clearFocus()
+        ApertureEngine.shared.resetLiveCaches()
+    }
+
     private func scheduleFocusReticleDim() {
         focusDimWork?.cancel()
         let work = DispatchWorkItem {
@@ -2048,6 +2062,7 @@ struct GCamCameraView: View {
             sceneTier: camera.sceneTier,
             exposureSec: camera.currentShutterSec,
             zoomRatio: Float(max(0.5, camera.currentZoom)),
+            lensAperture: camera.currentAperture,
             palette: palette,
             adjust: adjust,
             aperture: aperture.active(inPhotoMode: isPhotoMode),

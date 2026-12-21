@@ -218,7 +218,7 @@ def build_repo_json() -> dict[str, Any]:
         "Hardware ISP / RAW 1x HDR+ / Process Zero Bayer RAW engines, DSLR Fixed-Exposure "
         "Authentic Lighting, Virtual Aperture with shaped bokeh & sunstars, OIS Homography Night Mode "
         "stacking with on-device AI denoise, Smart Long Exposure, "
-        "48MP Ultra Pixel, background burst/processing queue, 251 curated LUTs & looks, and 24 Leica & XPan frames.\n\n"
+        "48MP Ultra Pixel, background burst/processing queue, 253 curated LUTs & looks, the Auri Library with re-editable masters, and 24 Leica & XPan frames.\n\n"
         f"Tip: To download or downgrade to an older version in Feather, tap {app_name} → "
         "scroll to What's New → Version History → long-press any version and tap Download."
     )

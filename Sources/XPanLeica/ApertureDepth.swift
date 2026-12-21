@@ -211,6 +211,12 @@ final class ApertureDepthEstimator: @unchecked Sendable {
         return l.map.rotated(quarterTurnsCW: [0, 3, 1, 2][max(0, min(3, orientation))])
     }
 
+    /// Drops the last LiDAR frame and turns the "LiDAR" badge off.
+    func clearLiDAR() {
+        lidarLock.withLock { lidarMap = nil }
+        reportLiDAR(false)
+    }
+
     private func reportLiDAR(_ on: Bool) {
         let changed: Bool = lidarLock.withLock {
             let c = lidarInUse != on
@@ -227,7 +233,7 @@ final class ApertureDepthEstimator: @unchecked Sendable {
         guard let input = renderInput(ci, stillContext), let raw = predict(input),
               let small = smallImage(ci, maxEdge: 1536, stillContext) else { return nil }
         let fused = params.metricDepth.flatMap {
-            ApertureDepthFusion.fuse(neural: raw, lidar: $0.centerCropped(aspect: Double(ci.extent.width / ci.extent.height)))
+            ApertureDepthFusion.fuse(neural: raw, lidar: $0.centerCropped(aspect: Double(ci.extent.width / ci.extent.height), zoom: params.depthZoom))
         }
         let depth = fused ?? raw.normalized()
         let tap = params.uprightFocus
@@ -247,7 +253,7 @@ final class ApertureDepthEstimator: @unchecked Sendable {
     /// Non-blocking; returns the latest scene (already rotated into the viewfinder) and refreshes it ~8x per second.
     func previewScene(for ci: CIImage, params: ApertureParams) -> Scene? {
         let now = CFAbsoluteTimeGetCurrent()
-        let (run, scene): (Bool, Scene?) = previewLock.withLock {
+        let (run, wantsFace, scene): (Bool, Bool, Scene?) = previewLock.withLock {
             if previewOrientation != params.orientation {
                 previewOrientation = params.orientation
                 previewScene = nil
@@ -258,30 +264,31 @@ final class ApertureDepthEstimator: @unchecked Sendable {
                 smoothedFocus = nil
             }
             let go = !previewBusy && _state != .failed && now - lastPreviewTime >= 0.12
+            let face = go && params.uprightFocus == nil && now - lastFaceTime > 0.5
             if go { previewBusy = true; lastPreviewTime = now }
-            return (go, previewScene)
+            if face { lastFaceTime = now }
+            return (go, face, previewScene)
         }
         guard run else { return scene }
 
         let orient = DeviceCaptureOrientation(rawValue: params.orientation) ?? .portrait
         let upright = orient == .portrait ? ci : ci.oriented(orient.videoBufferToUprightOrientation)
-        let wantsFace = params.uprightFocus == nil && now - lastFaceTime > 0.5
         // Rendered here so the camera's pixel buffer is never retained by the async work
         guard let input = renderInput(upright, liveContext) else {
             previewLock.withLock { previewBusy = false }
             return scene
         }
         let faceImage = wantsFace ? smallImage(upright, maxEdge: 480, liveContext) : nil
-        if wantsFace { lastFaceTime = now }
         let lidar = recentLiDAR(orientation: params.orientation)?
-            .centerCropped(aspect: Double(upright.extent.width / upright.extent.height))
+            .centerCropped(aspect: Double(upright.extent.width / upright.extent.height), zoom: params.depthZoom)
 
         previewQueue.async {
             defer { self.previewLock.withLock { self.previewBusy = false } }
             guard let raw = self.predict(input) else { return }
             let fused = lidar.flatMap { ApertureDepthFusion.fuse(neural: raw, lidar: $0) }
             let metric = fused != nil
-            self.reportLiDAR(metric)
+            // LiDAR may have been switched off while the model was running
+            self.reportLiDAR(metric && self.lidarLock.withLock { self.lidarMap != nil })
             var depth = fused ?? raw.normalized()
             let face = faceImage.flatMap { self.largestFace(in: $0) }
             let previous = self.previewLock.withLock { () -> Scene? in

@@ -112,7 +112,15 @@ enum ApertureShaders {
                            uint2 gid [[thread_position_in_grid]]) {
         float2 size = float2(u.halfW, u.halfH);
         float2 uv = (float2(float(gid.x), float(gid.y)) + 0.5f) / size;
-        float3 g = src.sample(linS, uv, level(0.0f)).xyz;
+        float3 g;
+        if (float(src.get_width()) > u.halfW * 2.5f) {
+            // More than 2x smaller than the photo (48 MP): one bilinear tap would skip pixels, and small lamps with them
+            float2 o = float2(0.25f) / size;
+            g = (src.sample(linS, uv + float2(-o.x, -o.y), level(0.0f)).xyz + src.sample(linS, uv + float2(o.x, -o.y), level(0.0f)).xyz
+               + src.sample(linS, uv + float2(-o.x, o.y), level(0.0f)).xyz + src.sample(linS, uv + o, level(0.0f)).xyz) * 0.25f;
+        } else {
+            g = src.sample(linS, uv, level(0.0f)).xyz;
+        }
 
         float2 gs = float2(float(guide.get_width()), float(guide.get_height()));
         float2 gp = uv * gs - 0.5f;

@@ -46,7 +46,7 @@ Settings → hardware report shows the slowest viewfinder frame, the last photo'
 
 - Highlights use a boosted gather, not a separate splat pass; shapes were already crisp.
 - Apple's dual-camera portrait depth is not used: it needs the fused cameras and the app locks physical lenses.
-- Not implemented: FFT mode, imported PNG masks, Photo Lab controls, XPAN/Night/HQ modes.
+- Not implemented: FFT mode, imported PNG masks, LiDAR depth for photos re-edited in Auri Lab (AI depth is used), XPAN/Night/HQ modes.
 
 ## Tests
 

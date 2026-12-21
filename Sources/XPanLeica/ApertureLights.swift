@@ -33,8 +33,28 @@ struct ApertureLightMap: Sendable {
         return Float(log2(aperture * aperture / exposureSec) - log2(Double(iso) / 100))
     }
 
+    /// Share of hard luma steps between neighbouring cells in the ring around a small blob. A lamp's halo fades smoothly
+    /// (near 0) even with other lamps close by; lines of text measured 0.11 to 0.24.
+    private static func clutter(_ probe: [Float], _ w: Int, _ h: Int, _ cx: Float, _ cy: Float, _ r: Float) -> Float {
+        let inner = max(r * 1.5, r + 1.5), outer = max(r * 4.5, r + 6)
+        var steps = 0, pairs = 0
+        for y in max(0, Int(cy - outer))...min(h - 2, max(0, Int(cy + outer))) {
+            for x in max(0, Int(cx - outer))...min(w - 2, max(0, Int(cx + outer))) {
+                let dx = Float(x) - cx, dy = Float(y) - cy, d2 = dx * dx + dy * dy
+                guard d2 >= inner * inner, d2 <= outer * outer else { continue }
+                let c = probe[(y * w + x) * 4 + 3]
+                if abs(probe[(y * w + x + 1) * 4 + 3] - c) >= 0.26 { steps += 1 }
+                if abs(probe[((y + 1) * w + x) * 4 + 3] - c) >= 0.26 { steps += 1 }
+                pairs += 2
+            }
+        }
+        return pairs > 0 ? Float(steps) / Float(pairs) : 0
+    }
+
     /// `probe`: 4 floats per cell = gamma RGB of the cell's brightest sample, then the cell's mean luma.
-    static func detect(probe: [Float], width w: Int, height h: Int, ev100: Float? = nil) -> ApertureLightMap {
+    /// `previousLights`: lights of the last viewfinder frame. Near one of them the entry bar is lower, so a lamp that
+    /// hovers around the threshold does not flicker; its position always comes from the current frame.
+    static func detect(probe: [Float], width w: Int, height h: Int, ev100: Float? = nil, previousLights: [ApertureLight] = []) -> ApertureLightMap {
         var map = ApertureLightMap(width: w, height: h, mask: [UInt8](repeating: 0, count: w * h), lights: [])
         guard w > 32, h > 32, probe.count >= w * h * 4 else { return map }
         let long = Float(max(w, h))
@@ -101,13 +121,16 @@ struct ApertureLightMap: Sendable {
             let near = ring(r + 3), far = ring(r * 1.6 + 0.014 * long), outer = ring(r * 2 + 0.028 * long)
             guard near.count >= 10, far.count >= 10, outer.count >= 10 else { continue }
             let farHigh = far[far.count * 9 / 10], outerMid = outer[outer.count / 2]
-            let contrast = 1 - ramp(0.36, 0.56, farHigh)
+            let nx = Double((cx + 0.5) / Float(w)), ny = Double((cy + 0.5) / Float(h))
+            let known = previousLights.contains { ($0.x - nx) * ($0.x - nx) + ($0.y - ny) * ($0.y - ny) < 0.06 * 0.06 }
+            let contrast = known ? 1 - ramp(0.42, 0.64, farHigh) : 1 - ramp(0.36, 0.56, farHigh)
             let glow = near[near.count / 2] - outerMid
-            let glowing = ramp(0.03, 0.12, glow)
+            let glowing = known ? ramp(0.015, 0.09, glow) : ramp(0.03, 0.12, glow)
             let s = darkScene * contrast * glowing
-            guard s > 0.08 else { continue }
-            found.append((cells, ApertureLight(x: Double((cx + 0.5) / Float(w)), y: Double((cy + 0.5) / Float(h)),
-                                               radius: Double(r / long), strength: Double(s))))
+            guard s > (known ? 0.04 : 0.08) else { continue }
+            // Letters and icons on a dark screen: tiny white marks with more hard-edged marks all around them
+            if max(bw, bh) <= 6, clutter(probe, w, h, cx, cy, r) > 0.08 { continue }
+            found.append((cells, ApertureLight(x: nx, y: ny, radius: Double(r / long), strength: Double(s))))
         }
 
         // Dense clouds of tiny specks are leaves, glitter or fabric, not lamps

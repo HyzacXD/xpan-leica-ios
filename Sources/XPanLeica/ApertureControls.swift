@@ -16,6 +16,10 @@ final class ApertureSettings: ObservableObject {
             saved.focusY = nil
             if let data = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(data, forKey: Self.key) }
             if params.enabled && !oldValue.enabled { ApertureDepthEstimator.shared.preload() }
+            if !params.enabled && oldValue.enabled {
+                ApertureEngine.shared.resetLiveCaches()
+                ApertureDepthEstimator.shared.clearLiDAR()
+            }
         }
     }
     @Published private(set) var depthState: ApertureDepthEstimator.State = .idle
@@ -92,14 +96,31 @@ struct ApertureSheet: View {
     @ObservedObject var settings: ApertureSettings
     let onClose: () -> Void
 
-    private var p: ApertureParams { settings.params }
-
     var body: some View {
         VStack(spacing: 10) {
             Capsule()
                 .fill(Color.white.opacity(0.28))
                 .frame(width: 40, height: 4)
                 .padding(.top, 8)
+            ApertureControlsView(p: $settings.params, depthState: settings.depthState, usingLiDAR: settings.usingLiDAR, onClose: onClose)
+        }
+        .padding(.bottom, 26)
+        .frame(maxWidth: .infinity)
+        .background(Color(red: 0.07, green: 0.07, blue: 0.085).opacity(0.97))
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22))
+        .gesture(DragGesture(minimumDistance: 24).onEnded { if $0.translation.height > 60 { onClose() } })
+    }
+}
+
+/// All aperture controls; shared by the camera sheet and the Lab.
+struct ApertureControlsView: View {
+    @Binding var p: ApertureParams
+    let depthState: ApertureDepthEstimator.State
+    var usingLiDAR = false
+    var onClose: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 10) {
             header
             fStopDial
             groupTabs
@@ -114,19 +135,14 @@ struct ApertureSheet: View {
             }
             .padding(.horizontal, 16)
         }
-        .padding(.bottom, 26)
-        .frame(maxWidth: .infinity)
-        .background(Color(red: 0.07, green: 0.07, blue: 0.085).opacity(0.97))
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22))
-        .gesture(DragGesture(minimumDistance: 24).onEnded { if $0.translation.height > 60 { onClose() } })
     }
 
     private var status: String {
         guard p.enabled else { return "Slide to turn on" }
-        switch settings.depthState {
+        switch depthState {
         case .loading: return "Preparing depth model…"
         case .failed: return "Depth unavailable: starbursts only"
-        default: return "\(p.style.title) · \(settings.usingLiDAR ? "LiDAR + AI depth" : "AI depth")"
+        default: return "\(p.style.title) · \(usingLiDAR ? "LiDAR + AI depth" : "AI depth")"
         }
     }
 
@@ -137,18 +153,20 @@ struct ApertureSheet: View {
                 Text(status).font(.system(size: 10.5, weight: .medium)).foregroundColor(.white.opacity(0.6)).lineLimit(1)
             }
             Spacer()
-            pill(p.creative ? "CREATIVE" : "AUTO", active: p.creative) { settings.params.creative.toggle() }
+            pill(p.creative ? "CREATIVE" : "AUTO", active: p.creative) { p.creative.toggle() }
                 .accessibilityHint("Creative keeps the blade shape and starbursts at every ƒ-stop")
-            pill(p.enabled ? "ON" : "OFF", active: p.enabled) { settings.params.enabled.toggle() }
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(width: 28, height: 28)
-                    .background(Color.white.opacity(0.12))
-                    .clipShape(Circle())
+            pill(p.enabled ? "ON" : "OFF", active: p.enabled) { p.enabled.toggle() }
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 28, height: 28)
+                        .background(Color.white.opacity(0.12))
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel("Close")
             }
-            .accessibilityLabel("Close")
         }
         .padding(.horizontal, 16)
     }
@@ -161,10 +179,10 @@ struct ApertureSheet: View {
                 .foregroundColor(p.enabled ? XPanTheme.amber : .white.opacity(0.6))
                 .accessibilityHidden(true)
             ApertureRuler(fStop: p.fStop) { f in
-                var next = settings.params
+                var next = p
                 next.fStop = f
                 next.enabled = true
-                settings.params = next
+                p = next
             }
             .frame(height: 46)
             .opacity(p.enabled ? 1 : 0.6)
@@ -224,8 +242,8 @@ struct ApertureSheet: View {
 
     private func select(_ s: ApertureStyle) {
         AudioHapticsEngine.shared.playFilterTick()
-        settings.params.style = s
-        settings.params.enabled = true
+        p.style = s
+        p.enabled = true
     }
 
     private func pill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -248,7 +266,7 @@ struct ApertureSheet: View {
                         format: @escaping (Double) -> String) -> some View {
         HStack {
             Text(label).font(.system(size: 11.5)).foregroundColor(.white.opacity(0.8)).frame(width: 72, alignment: .leading)
-            Slider(value: Binding(get: { settings.params[keyPath: path] }, set: { settings.params[keyPath: path] = $0 }), in: range)
+            Slider(value: Binding(get: { p[keyPath: path] }, set: { p[keyPath: path] = $0 }), in: range)
                 .tint(XPanTheme.orange)
                 .accessibilityLabel(label)
             Text(format(p[keyPath: path]))

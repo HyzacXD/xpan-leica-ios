@@ -29,7 +29,7 @@ int main(int c, char** a) {
     FILE* f = fopen((d + "/probe.f32").c_str(), "wb"); fwrite(o.data(), 4, o.size(), f); fclose(f); printf("%d %d\n", lw, lh); return 0; }
   auto lv = load(d + "/lights.f32", lw * lh); Image lights(lw, lh); for (int i = 0; i < lw * lh; i++) lights.px[i] = float4(lv[i], 0, 0, 1);
   Image black(1, 1), blurred(1, 1), stars(1, 1), out(w, h);
-  int hw = (w + 1) / 2, hh = (h + 1) / 2;
+  double bs = std::min(0.5, 2048.0 / std::max(w, h)); int hw = std::max(32, int(std::lround(w * bs))), hh = std::max(32, int(std::lround(h * bs))); // ApertureOptics.bokehBuffer
   ApertureUniforms u{}; u.halfW = hw; u.halfH = hh; u.maxRadius = p[1] * std::max(hw, hh); u.focus = p[0]; u.deadZone = .08f; u.fullAt = .5f;
   u.maskMean = p[2]; u.catEye = p[3]; u.highlight = 9; u.taps = p[5]; u.grain = p[6]; u.aspect = float(w) / h; u.seed = 7;
   if (p[1] * std::max(w, h) > 1.5f) {

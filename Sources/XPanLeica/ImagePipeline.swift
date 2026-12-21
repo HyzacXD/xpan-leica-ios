@@ -362,9 +362,11 @@ final class ImagePipeline {
         statsOverride: LunaSceneStats? = nil
     ) -> CIImage {
         // Virtual aperture (bokeh + sunstars) happens "in the lens", before any color science. No-op when off.
-        let input = params.aperture.enabled
-            ? ApertureEngine.shared.apply(to: ungraded, params: params.aperture, iso: iso, exposureSec: params.exposureSec, isPreview: isPreview)
+        var input = params.aperture.enabled
+            ? ApertureEngine.shared.apply(to: ungraded, params: params.aperture, iso: iso, exposureSec: params.exposureSec, lensAperture: params.lensAperture, isPreview: isPreview)
             : ungraded
+        // After the aperture, so changing the exposure never changes which spots count as lamps
+        if abs(params.exposureEV) > 0.005 { input = applyExposure(params.exposureEV, to: input) }
 
         // Fast zero-overhead pass-through when Original with no overlays/adjustments/Authentic Lighting (except full-res night stack!)
         if !params.isNightStack && params.filterKey == "original" && params.leicaStyle == .off && !params.authenticLighting && params.palette.isNeutral && params.adjust.isZero {
@@ -582,6 +584,9 @@ final class ImagePipeline {
             case .portraitLeica:
                 // Spec §3.4 (C-F2): Portrait = Cube -> LeicaQuality person-masked finish -> Madrid (no M9 bin!)
                 if let cube = LutCatalog.shared.loadCube(for: entry) {
+                    ci = applyCube(to: ci, cube: cube, strength: unitStrength)
+                } else if let xpan = entry.xpan {
+                    let cube = buildXPanCube(key: entry.key, math: xpan)
                     ci = applyCube(to: ci, cube: cube, strength: unitStrength)
                 }
                 if !isPreview {
@@ -893,6 +898,15 @@ final class ImagePipeline {
         return out
     }
 
+    /// True photographic stops. The working space is gamma-encoded, so the gain is applied between explicit conversions.
+    private func applyExposure(_ ev: Double, to ci: CIImage) -> CIImage {
+        let gain = CIFilter.exposureAdjust()
+        gain.inputImage = ci.applyingFilter("CISRGBToneCurveToLinear")
+        gain.ev = Float(ev)
+        guard let out = gain.outputImage else { return ci }
+        return out.applyingFilter("CILinearToSRGBToneCurve").cropped(to: ci.extent)
+    }
+
     // MARK: - Full-Resolution Render & Export
 
     /// Renders directly from a 16-bit CIImage (used by CIRAWFilter paths to keep full linear precision!).
@@ -916,7 +930,10 @@ final class ImagePipeline {
         if let expTime = exif.exposureTime, expTime > 0 {
             effectiveParams.exposureSec = expTime
         }
+        if let f = exif.fNumber, f > 0 { effectiveParams.lensAperture = f }
         effectiveParams.aperture.metricDepth = exif.metricDepth
+        effectiveParams.aperture.depthZoom = exif.depthZoom
+        if exif.focusMirrored { effectiveParams.aperture = effectiveParams.aperture.mirroredFocus() }
         ci = applyGrading(to: ci, params: effectiveParams, iso: Float(exif.iso ?? 100), isPreview: false, statsOverride: nil)
 
         guard let cg = ciContext.createCGImage(ci, from: ci.extent) else { return nil }
@@ -1386,7 +1403,57 @@ final class ImagePipeline {
                 }
             }
         }
-        return (bestDx, bestDy)
+        // Final polish: the minimum of a parabola through the 0.25 px neighbours lands within ~0.125 px
+        func shiftedError(_ dx: CGFloat, _ dy: CGFloat) -> Double {
+            Double(alignmentCenterCropMAD(reference: reference, candidate: warped.transformed(by: CGAffineTransform(translationX: dx, y: dy)).cropped(to: targetRect)))
+        }
+        let step: CGFloat = 0.25, at = Double(bestErr)
+        let px = SuperResGeometry.parabolicOffset(before: shiftedError(bestDx - step, bestDy), at: at, after: shiftedError(bestDx + step, bestDy), step: Double(step))
+        let py = SuperResGeometry.parabolicOffset(before: shiftedError(bestDx, bestDy - step), at: at, after: shiftedError(bestDx, bestDy + step), step: Double(step))
+        return (bestDx + CGFloat(px), bestDy + CGFloat(py))
+    }
+
+    private enum ChosenWarp {
+        case identity
+        case homography(simd_float3x3) // in `regScale` space
+        case translation(CGAffineTransform)
+    }
+
+    private struct FrameAlignment {
+        let warp: ChosenWarp
+        let shift: (dx: CGFloat, dy: CGFloat)
+        let regScale: CGFloat
+        let inlierFrac: Float
+        /// `moving` with `warp` applied, before `shift`.
+        let warped: CIImage
+    }
+
+    /// Alignment of `moving` onto `reference` as a matrix instead of a resampled picture: maps an anchor pixel (top-left
+    /// origin) to its place in the moving frame, so super-resolution can read the frame's untouched native pixels.
+    func computeHomographyMatrix(
+        reference: CIImage,
+        moving: CIImage,
+        maxCornerShiftFraction: CGFloat = 0.085,
+        maxAcceptedMAD: Float = 16.0,
+        iso: Float = 100
+    ) -> (matrix: SRMatrix, inlierFrac: Float)? {
+        let ref = normalizeOrigin(reference), mov = normalizeOrigin(moving)
+        guard let a = solveAlignment(reference: ref, moving: mov, maxCornerShiftFraction: maxCornerShiftFraction, refineSubPixel: true,
+                                     maxAcceptedMAD: maxAcceptedMAD, regLongEdge: 1024, iso: iso, minInlierFrac: 0.72) else { return nil }
+        var forward: SRMatrix
+        switch a.warp {
+        case .identity:
+            forward = .identity
+        case .translation(let t):
+            forward = .translation(Double(t.tx), Double(t.ty))
+        case .homography(let m):
+            let c = m.columns
+            let rows = SRMatrix(m: [c.0.x, c.1.x, c.2.x, c.0.y, c.1.y, c.2.y, c.0.z, c.1.z, c.2.z].map(Double.init))
+            forward = .scale(1 / Double(a.regScale)) * rows * .scale(Double(a.regScale))
+        }
+        forward = .translation(Double(a.shift.dx), Double(a.shift.dy)) * forward
+        return SuperResGeometry.anchorToMoving(movingToAnchorCI: forward, anchorHeight: Double(ref.extent.height), movingHeight: Double(mov.extent.height))
+            .map { ($0, a.inlierFrac) }
     }
 
     /// Full 3x3 projective homography alignment (`VNHomographicImageRegistrationRequest` -> `CIPerspectiveTransform`)
@@ -1417,6 +1484,49 @@ final class ImagePipeline {
             guard abs(warpSrc.extent.width - w) <= 2.0, abs(warpSrc.extent.height - h) <= 2.0 else { return nil }
         }
 
+        guard let a = solveAlignment(reference: refNorm, moving: movNorm, maxCornerShiftFraction: maxCornerShiftFraction, refineSubPixel: refineSubPixel,
+                                     maxAcceptedMAD: maxAcceptedMAD, regLongEdge: regLongEdge, iso: iso, minInlierFrac: minInlierFrac) else { return nil }
+
+        // Apply the verified transform to `warpSrc` (identical to `movNorm` unless proxy registration was used)
+        var finalWarped: CIImage
+        switch a.warp {
+        case .identity:
+            finalWarped = warpSrc.cropped(to: targetRect)
+        case .homography(let mat):
+            if movingToWarp == nil {
+                finalWarped = a.warped
+            } else if let wLinear = applyHomographyMatrix(mat, to: warpSrc, targetRect: targetRect, regScale: a.regScale, maxCornerShiftFraction: maxCornerShiftFraction) {
+                finalWarped = wLinear
+            } else {
+                return nil
+            }
+        case .translation(let shift):
+            finalWarped = warpSrc.transformed(by: shift).cropped(to: targetRect)
+        }
+
+        let (dx, dy) = a.shift
+        if abs(dx) > 0.05 || abs(dy) > 0.05 {
+            finalWarped = finalWarped.transformed(by: CGAffineTransform(translationX: dx, y: dy)).cropped(to: targetRect)
+        }
+        return finalWarped
+    }
+
+    /// Finds the best verified warp of `movNorm` onto `refNorm` (both with their origin at zero); nil when no warp is good enough.
+    private func solveAlignment(
+        reference refNorm: CIImage,
+        moving movNorm: CIImage,
+        maxCornerShiftFraction: CGFloat,
+        refineSubPixel: Bool,
+        maxAcceptedMAD: Float,
+        regLongEdge: CGFloat,
+        iso: Float,
+        minInlierFrac: Float
+    ) -> FrameAlignment? {
+        let targetRect = refNorm.extent
+        let w = targetRect.width
+        let h = targetRect.height
+        guard w > 64, h > 64 else { return nil }
+
         let isoAllowance = Float(max(1.0, min(1.85, 1.0 + max(0.0, Double(iso) - 200.0) / 2000.0)))
         let effectiveMaxMAD = maxAcceptedMAD * isoAllowance
         let inlierThr: Float = 18.0 * isoAllowance
@@ -1424,12 +1534,6 @@ final class ImagePipeline {
         let regScale = min(1.0, regLongEdge / max(w, h))
         let refSmall = refNorm.transformed(by: CGAffineTransform(scaleX: regScale, y: regScale))
         let movSmall = movNorm.transformed(by: CGAffineTransform(scaleX: regScale, y: regScale))
-
-        enum ChosenWarp {
-            case identity
-            case homography(simd_float3x3)
-            case translation(CGAffineTransform)
-        }
 
         let idScore = alignmentRobustScore(reference: refNorm, candidate: movNorm, evalLongEdge: 320.0, inlierThreshold: inlierThr)
         var bestImg: CIImage = movNorm
@@ -1501,27 +1605,7 @@ final class ImagePipeline {
             dy = sub.dy
         }
 
-        // Apply the verified transform to `warpSrc` (identical to `movNorm` unless proxy registration was used)
-        var finalWarped: CIImage
-        switch chosen {
-        case .identity:
-            finalWarped = warpSrc.cropped(to: targetRect)
-        case .homography(let mat):
-            if movingToWarp == nil {
-                finalWarped = bestImg
-            } else if let wLinear = applyHomographyMatrix(mat, to: warpSrc, targetRect: targetRect, regScale: regScale, maxCornerShiftFraction: maxCornerShiftFraction) {
-                finalWarped = wLinear
-            } else {
-                return nil
-            }
-        case .translation(let shift):
-            finalWarped = warpSrc.transformed(by: shift).cropped(to: targetRect)
-        }
-
-        if abs(dx) > 0.05 || abs(dy) > 0.05 {
-            finalWarped = finalWarped.transformed(by: CGAffineTransform(translationX: dx, y: dy)).cropped(to: targetRect)
-        }
-        return finalWarped
+        return FrameAlignment(warp: chosen, shift: (dx, dy), regScale: regScale, inlierFrac: bestScore.inlierFrac, warped: bestImg)
     }
 
     // MARK: - Strip-Streamed Homographic Multi-Frame HQ / HQ RAW / Ultra Pixel Super-Res Merge
@@ -1529,6 +1613,9 @@ final class ImagePipeline {
     /// Aligns all burst frames onto the shutter-click anchor (Frame 0 unless severely blurred) via verified 3x3
     /// homography + sub-pixel polish, equalizes minor inter-frame brightness drift, and streams 512-row horizontal strips
     /// with 3x3 RGB patch + edge-gradient Tukey biweight anti-ghosting.
+    /// Long edge of the ungraded copy kept for the Lab: 12 MP merges keep every pixel, 48 MP ones are reduced.
+    static let labMasterEdge = 4096
+
     /// Returns both the merged `CIImage` (for full grading/framing) and an ungraded merged `UIImage` for Photo Lab!
     func mergeMultiFrameCI(
         _ frames: [CIImage],
@@ -1556,8 +1643,8 @@ final class ImagePipeline {
         let baseW = base.extent.width
         let baseH = base.extent.height
 
-        // Cap output sensibly (supports native 48MP 8064x6048 or 1.8x super-res from 12MP -> ~6400x4800)
-        let maxOutEdge: CGFloat = upscaleFactor > 1.05 ? 6400.0 : 8064.0
+        // Cap output sensibly (supports native 48MP 8064x6048, or 2x super-res from 12MP which reaches the same size)
+        let maxOutEdge: CGFloat = 8064.0
         let desiredW = baseW * upscaleFactor
         let desiredH = baseH * upscaleFactor
         let capScale = min(1.0, maxOutEdge / max(1.0, max(desiredW, desiredH)))
@@ -1579,7 +1666,7 @@ final class ImagePipeline {
 
         func makeLabUIImage(from ci: CIImage) -> UIImage? {
             let ext = ci.extent
-            let maxLabEdge: CGFloat = 3072.0
+            let maxLabEdge = CGFloat(Self.labMasterEdge)
             let sc = min(1.0, maxLabEdge / max(1.0, max(ext.width, ext.height)))
             let imgCI: CIImage
             if sc < 0.999 {
@@ -1593,7 +1680,7 @@ final class ImagePipeline {
 
         // B4 + M5: Derive Lab image directly from the already-materialized pre-sharpen merged `CGImage`
         // (zero extra CIContext render; identical ungraded master for both <=4096 and 48MP paths!)
-        func makeDownscaledLabImage(from cg: CGImage, maxEdge: Int = 3072) -> UIImage? {
+        func makeDownscaledLabImage(from cg: CGImage, maxEdge: Int = ImagePipeline.labMasterEdge) -> UIImage? {
             let w = cg.width, h = cg.height
             let longEdge = max(w, h)
             if longEdge <= maxEdge {
@@ -1668,6 +1755,29 @@ final class ImagePipeline {
         let useProxy = isLinearInput || sharedProxyEV > 0.1
         let refAlignImg = useProxy ? applyAlignmentProxy(base, evLift: sharedProxyEV, isLinearInput: isLinearInput) : base
 
+        // 2a. True 2x sub-pixel shift-and-add. Falls through to the resampling merge below when Metal cannot run it.
+        if upscaleFactor >= 1.5, !isLinearInput, max(baseW, baseH) * 2 <= maxOutEdge + 2, SubPixelSuperResEngine.shared.isReady {
+            var srFrames: [SubPixelSuperResEngine.Frame] = []
+            for cand in others {
+                guard abs(cand.ci.extent.width - baseW) <= 2, abs(cand.ci.extent.height - baseH) <= 2, cand.sharp >= bestSharp * 0.65 else { continue }
+                let movAlignImg = useProxy ? applyAlignmentProxy(cand.ci, evLift: sharedProxyEV, isLinearInput: false) : cand.ci
+                guard let a = computeHomographyMatrix(reference: refAlignImg, moving: movAlignImg, iso: iso) else { continue }
+                var gain = max(0.84, min(1.20, baseMeanLin / max(meanLinearLuma(cand.ci), 1e-4)))
+                if abs(gain - 1.0) < 0.025 { gain = 1.0 }
+                let q = min(1.0, cand.sharp / bestSharp)
+                srFrames.append(.init(image: cand.ci, anchorToMoving: a.matrix, gain: gain, sharpness: max(0.45, q * q)))
+            }
+            if !srFrames.isEmpty,
+               let merged = SubPixelSuperResEngine.shared.merge2x(anchor: base, frames: srFrames, iso: iso, context: ciContext, colorSpace: colorSpace) {
+                let full = CIImage(cgImage: merged.image)
+                let sharpen = CIFilter.sharpenLuminance()
+                sharpen.inputImage = full
+                sharpen.sharpness = 0.22
+                sharpen.radius = 1.3
+                return ((sharpen.outputImage ?? full).cropped(to: full.extent), UIImage(cgImage: merged.lab), srFrames.count + 1)
+            }
+        }
+
         for cand in others {
             // Reject mid-burst orientation / dimension mismatches cleanly
             let candExt = cand.ci.extent
@@ -1740,7 +1850,7 @@ final class ImagePipeline {
         let basePatchThr: Float = (upscaleFactor > 1.1 ? 11.0 : 10.0) * isoBoost
 
         // 3. Stream in adaptive horizontal strips (B4: file-backed PROT_READ mmap for >64MB 48MP outputs eliminates the
-        //    195MB dirty heap allocation; incremental labCtx draws each strip into a <=3072px Lab master on the fly!).
+        //    195MB dirty heap allocation; incremental labCtx draws each strip into a <=4096px Lab master on the fly!).
         // H4: For linear RAW (`isLinearInput == true`), render strips in float32 `.RGBAf` (`linearSRGB`) so HDR >1.0
         // linear photons are NEVER clipped before stacking or Tukey comparison!
         let outByteCount = targetW * targetH * 4
@@ -1766,7 +1876,7 @@ final class ImagePipeline {
                 _ = unlink(tempPath)
                 mmapFD = fd
                 let longEdge = max(targetW, targetH)
-                let labSc = min(1.0, 3072.0 / Double(max(1, longEdge)))
+                let labSc = min(1.0, Double(Self.labMasterEdge) / Double(max(1, longEdge)))
                 labW = max(1, Int((Double(targetW) * labSc).rounded()))
                 labH = max(1, Int((Double(targetH) * labSc).rounded()))
                 let bi = CGImageAlphaInfo.premultipliedLast.rawValue
@@ -2159,15 +2269,15 @@ final class ImagePipeline {
             return (base, makeLabUIImage(from: base), 1)
         }
 
-        // B4 + M5: Independent <=3072px ungraded Lab master (incremental `labCtx` on 48MP mmap; independent CGContext
-        // downscale on 12MP `>3072` so `lastCapturedFull` NEVER pins the full-res 12MP/48MP `cg` buffer in RAM!)
+        // B4 + M5: Ungraded Lab master (incremental `labCtx` on 48MP mmap; independent CGContext downscale above
+        // `labMasterEdge`, so `lastCapturedFull` never pins a buffer larger than an ordinary 12MP photo)
         let labImage: UIImage
         if let ctx = labCtx, let labCG = ctx.makeImage() {
             labImage = UIImage(cgImage: labCG)
-        } else if max(targetW, targetH) <= 3072 {
+        } else if max(targetW, targetH) <= Self.labMasterEdge {
             labImage = UIImage(cgImage: cg)
         } else {
-            labImage = makeDownscaledLabImage(from: cg, maxEdge: 3072) ?? UIImage(cgImage: cg)
+            labImage = makeDownscaledLabImage(from: cg, maxEdge: Self.labMasterEdge) ?? UIImage(cgImage: cg)
         }
         labCtx = nil
 
@@ -2180,6 +2290,37 @@ final class ImagePipeline {
         mergedCI = (sh.outputImage ?? mergedCI).cropped(to: targetRect)
 
         return (mergedCI, labImage, alignedCount)
+    }
+
+    /// EXIF of a capture for a re-encoded upright copy: no stale size, rotation or HDR gain map tags.
+    static func uprightMetadata(from exif: ExifMetadata) -> [String: Any] {
+        var meta = exif.rawProperties
+        for k in [kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyDepth, kCGImagePropertyColorModel, kCGImagePropertyProfileName] { meta[k] = nil }
+        meta[kCGImagePropertyOrientation] = 1
+        if var apple = meta[kCGImagePropertyMakerAppleDictionary] as? [CFString: Any] {
+            apple["33" as CFString] = nil
+            apple["48" as CFString] = nil
+            meta[kCGImagePropertyMakerAppleDictionary] = apple
+        }
+        if var tiff = meta[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            tiff[kCGImagePropertyTIFFOrientation] = 1
+            meta[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        return Dictionary(uniqueKeysWithValues: meta.map { ($0.key as String, $0.value) })
+    }
+
+    /// Adds an untouched DNG file to the Photos library.
+    func saveDngToPhotos(_ url: URL) async throws {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw NSError(domain: "XPanLeica", code: 13, userInfo: [NSLocalizedDescriptionKey: "Photos library permission denied"])
+        }
+        try await PHPhotoLibrary.shared().performChanges {
+            let opts = PHAssetResourceCreationOptions()
+            opts.uniformTypeIdentifier = "com.adobe.raw-image"
+            opts.originalFilename = "XPAN_\(UUID().uuidString.prefix(8)).dng"
+            PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: url, options: opts)
+        }
     }
 
     // MARK: - Save to Photos Library (EXIF, Gainmap & Bulletproof DNG Support)
@@ -2536,12 +2677,19 @@ final class ImagePipeline {
         let sr = (m.sr ?? 0) / 255.0, sg = (m.sg ?? 0) / 255.0, sb = (m.sb ?? 0) / 255.0
         let hr = (m.hr ?? 0) / 255.0, hg = (m.hg ?? 0) / 255.0, hb = (m.hb ?? 0) / 255.0
         let a = max(-1.0, min(1.0, (contrast - 1.0) * 2.5))
+        let protectHighlights = m.hk ?? false
 
         @inline(__always)
         func curve(_ v: Float, _ gain: Float) -> Float {
             var x = max(0, min(1, v * gain))
             let s = x * x * (3.0 - 2.0 * x)
-            x = x * (1.0 - a) + s * a
+            if protectHighlights && a > 0 && x > 0.72 {
+                let u = max(0, min(1, (x - 0.72) / 0.28))
+                let hiKeep = 1.0 - 0.55 * u * u
+                x = x + (s - x) * (a * hiKeep)
+            } else {
+                x = x * (1.0 - a) + s * a
+            }
             return max(0, min(1, lift + x * (1.0 - lift)))
         }
 

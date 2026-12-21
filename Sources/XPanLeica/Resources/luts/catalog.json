@@ -260,6 +260,32 @@
     }
   },
   {
+    "cat": "XPan & Film",
+    "name": "Vivo Film",
+    "key": "xpan_vivo_film",
+    "grain": 0.14,
+    "halo": 0.12,
+    "haloR": 1.0,
+    "haloG": 0.42,
+    "haloB": 0.16,
+    "xpan": {
+      "c": 1.15,
+      "l": 0.008,
+      "s": 1.16,
+      "r": 1.005,
+      "g": 1.035,
+      "b": 0.945,
+      "sh": 0.1,
+      "sr": -6,
+      "sg": 5,
+      "sb": 3,
+      "hr": 5,
+      "hg": 4,
+      "hb": -6,
+      "hk": true
+    }
+  },
+  {
     "cat": "Leica",
     "name": "Leica Authentic",
     "key": "leica_authentic",
@@ -1107,6 +1133,27 @@
     "name": "HDR Flower",
     "key": "hdr_flower",
     "lut": "luts/hdr_flower.png"
+  },
+  {
+    "cat": "Portrait",
+    "name": "Vivo Zeiss Portrait",
+    "key": "xpan_zeiss_portrait",
+    "xpan": {
+      "c": 1.09,
+      "l": 0.003,
+      "s": 1.14,
+      "r": 0.94,
+      "g": 1.01,
+      "b": 1.1,
+      "sh": 0.15,
+      "sr": -2,
+      "sg": 1,
+      "sb": 4,
+      "hr": -2,
+      "hg": 1,
+      "hb": 6,
+      "hk": true
+    }
   },
   {
     "cat": "Portrait",

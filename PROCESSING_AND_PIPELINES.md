@@ -17,13 +17,13 @@ flowchart TD
     E --> F["JPEG Export (0.97 quality) + EXIF + Optional DNG Pairing -> Photos"]
 ```
 
-### Live Viewfinder vs. Full-Resolution Capture vs. Photo Lab
+### Live Viewfinder vs. Full-Resolution Capture vs. Auri Lab
 
 | Path | `isPreview` | Working Input | Key Differences |
 | :--- | :---: | :--- | :--- |
 | **Live 60fps Viewfinder** (`CameraEngine.captureOutput`) | `true` | NV12 video buffer rendered off-main-thread to `CAMetalLayer` | Skips Stage 0 `Quality80`, Stage 2C `NightHighlights.shoulder`, Stage 2D `LeicaDynamicRange`, full-res `.bin` shading/IPE, Halation, Bloom, Sharpen, and Madrid grain. Uses fast preview proxies for `Leica Authentic`/`Vibrant` (`cv_bixi_*` + `LeicaDaylight`), `Leica Color V3` (PNG LUT), and async-refreshed `m9_distill` grids (~4.5 Hz). |
 | **Full-Resolution Capture** (`renderFull` / `renderFullCI`) | `false` | Full-res ISP JPEG, 16-bit `CIRAWFilter` `CIImage`, or merged stack | Runs the complete multi-stage Metal + MPSGraph + Vision + CoreImage pipeline at full resolution. |
-| **Photo Lab** (`PhotoLabView`) | `false` | Ungraded master image (1080px downscale for Lab preview, full-res for export) | Runs `ImagePipeline.shared.renderFull(...)` (`isPreview: false`) for both preview and export, so Lab previews match the full-res science 1:1. |
+| **Auri Lab** (`PhotoLabView`) | `false` | Ungraded master image (1080px downscale for Lab preview, full-res for export) | Runs `ImagePipeline.shared.renderFull(...)` (`isPreview: false`) for both preview and export, so Lab previews match the full-res science 1:1. |
 
 > **Fast pass-through optimization:** When `filterKey == "original"`, `leicaStyle == .off`, `authenticLighting == false`, `palette.isNeutral`, `adjust.isZero`, and `!isNightStack`, `applyGrading` returns the input `CIImage` untouched with zero processing overhead.
 
@@ -37,7 +37,7 @@ All camera modes are defined in `CaptureMode` (`AppModels.swift`) and dispatched
 
 | Mode | Capture Engine (`NormalAlgo`) | Hardware Priority | Queue Behavior | Output & DNG Behavior |
 | :--- | :--- | :--- | :--- | :--- |
-| **Normal** | User-selected: **Hardware ISP**, **RAW 1× HDR+**, or **Process Zero (RAW)** | `.quality` | Serial background FIFO queue (max depth: 8 with RAW, 14 without) | Plays Film Develop or Curtain Shutter FX. Saves optional ungraded original if `Keep Full-Frame Original` is enabled. Attaches DNG if `Save RAW (DNG)` is ON **or** `Process Zero` is active. |
+| **Normal** | User-selected: **Hardware ISP**, **RAW 1× HDR+**, or **Process Zero (RAW)** | `.quality` | Serial background FIFO queue (max depth: 8 with RAW, 14 without) | Plays Film Develop or Curtain Shutter FX. Saves optional ungraded original if `Keep Full-Frame Original` is enabled. Attaches DNG only if `Save RAW (DNG)` is ON (Process Zero included). |
 | **Fast** (More menu) | Forced **Hardware ISP** (ignores `normalAlgo`) | `.speed` (ZSL) | Background FIFO queue (max depth 14) | Disables Film Develop cutscene; uses instant shutter blink. |
 | **Hold-to-Burst** (hold shutter > 0.36s in `Normal` or `Fast`) | `Fast` -> ISP; `Normal` -> `normalAlgo` | `.speed` | Fires every 280 ms (ISP) or 420 ms (RAW) up to queue cap (8 RAW / 14 ISP) | Disables Film Develop overlay; fast subtle shutter blink. |
 
@@ -49,7 +49,7 @@ When `Normal` uses `RAW 1× HDR+` or `Process Zero` (or `HQ RAW` / `Night` captu
 | :--- | :--- | :--- | :--- |
 | **Hardware ISP** (`hardwareIsp`) | Native Apple Photonic Engine / Deep Fusion JPEG | *(Not used)* | Passes directly into `renderFull` with zero redundant NR. |
 | **RAW 1× HDR+** (`rawHdr`, also used by **HQ RAW**) | Bayer RAW or Apple ProRAW DNG | `boost=0.78`, `boostShadow=0.58`, `shadowBias=0.14`, `EDR=0.85`, `localToneMap=0.42`, ISO-aware luma NR (`0.06..0.32`), chroma NR `0.45`, `sharpness=0.24`, `detail=0.30`, `contrast=0.12`, `moire=0.25`, gamut mapping ON, lens correction ON | Subtle 16-bit `CIHighlightShadowAdjust` (`shadow=0.18`, `highlight=0.86`). |
-| **Process Zero (RAW)** (`processZero`) | **Bayer RAW preferred** (`preferBayerOnly: true`) | All boosts, EDR, local tone-mapping, luma NR, sharpening, detail, contrast, moiré, and despeckle set to **`0.0`**. Tiny chroma NR floor (`0.10`) only to suppress Bayer color confetti while preserving 100% organic luminance grain. | Gentle analog highlight shoulder `CIToneCurve` (`(0,0), (0.25,0.245), (0.50,0.51), (0.78,0.79), (1.0,0.99)`). Always attaches DNG on save. |
+| **Process Zero (RAW)** (`processZero`) | **Bayer RAW preferred** (`preferBayerOnly: true`) | All boosts, EDR, local tone-mapping, luma NR, sharpening, detail, contrast, moiré, and despeckle set to **`0.0`**. Tiny chroma NR floor (`0.10`) only to suppress Bayer color confetti while preserving 100% organic luminance grain. | Gentle analog highlight shoulder `CIToneCurve` (`(0,0), (0.25,0.245), (0.50,0.51), (0.78,0.79), (1.0,0.99)`). Exports JPEG by default; attaches DNG only when `Save RAW (DNG)` is ON. |
 | **Night RAW** (`nightRaw`, internal to **Night Mode**) | **Strict Bayer RAW only** (`bayerOnlyNoProRaw: true`) | All boosts, local tone-map, sharpening, detail, contrast, luma NR, and **gamut mapping** disabled (`0.0` / `false`). Tiny chroma NR floor (`0.15`). | Pure linear sensor photons fed straight into `LunaNightAccumulator`. |
 
 ---
@@ -62,14 +62,20 @@ Tapping **HQ** in the bottom bar opens the top switcher for **HQ**, **HQ RAW**, 
 | :--- | :---: | :--- | :--- | :--- | :--- |
 | **HQ** (`Multi-Frame`) | **4 frames** (Photo) / **5 frames** (XPAN) | sRGB JPEG (`.speed` ZSL) | Native sensor (`1.0×`, up to 8064px) | Background FIFO queue (viewfinder unlocks immediately after burst) | `mergeMultiFrameCI` (8-bit sRGB linearized per strip) |
 | **HQ RAW** (`16-bit DNG`) | **3 frames** | Bayer RAW preferred / ProRAW fallback (`.balanced`) | Native sensor (`1.0×`) | Background FIFO queue; attaches Frame 0 DNG | Each DNG developed with `developRawDng(.rawHdr)`, then fused via `mergeMultiFrameCI(..., isLinearInput: true)` in **unclamped float32 linear `RGBAf`** |
-| **ULTRA PIXEL (`UP`)** | **4 frames** (48MP Pro sensors) / **5 frames** (12MP sensors) | Native 48MP Quad-Bayer (`.balanced`, `useMaxResolution: true`) or 12MP (`.speed`) | Native 48MP (`1.0×`, up to 8064px) **or** `1.8×` Lanczos super-res on 12MP (capped at 6400px) | **Synchronous** (`isCapturing = true`, refuses start if background queue is non-empty so 48MP buffers never overlap in RAM) | `mergeMultiFrameCI` with file-backed `mmap` (`PROT_READ`) for >64 MB outputs to avoid Jetsam dirty-heap spikes |
+| **ULTRA PIXEL (`UP`)** | **4 frames** (48MP Pro sensors) / **6 frames** (12MP sensors) | Native 48MP Quad-Bayer (`.balanced`, `useMaxResolution: true`) or 12MP (`.speed`) | Native 48MP (`1.0×`, up to 8064px) **or** `2.0×` sub-pixel shift-and-add on 12MP (`SubPixelSuperResEngine`, up to 8064px) | **Synchronous** (`isCapturing = true`, refuses start if background queue is non-empty so 48MP buffers never overlap in RAM) | `mergeMultiFrameCI` with file-backed `mmap` (`PROT_READ`) for >64 MB outputs to avoid Jetsam dirty-heap spikes |
 
 #### How `mergeMultiFrameCI` Works (Shared by HQ, HQ RAW & Ultra Pixel)
 1. **Anchor Selection:** Scores sharpness of every frame; picks **Frame 0** (exact shutter click) unless it is <78% as sharp as the sharpest frame. Rejects heavily motion-blurred frames (<65% of sharpest).
 2. **Photometrically Verified 3×3 Homography Alignment:** Computes a single shared perceptual EV lift proxy from the anchor, evaluates `VNHomographicImageRegistrationRequest` (both forward `M` and inverse `M⁻¹`) plus pure translation (`VNTranslationalImageRegistrationRequest`), scores candidates using unclamped edge-weighted MAD, enforces ISO-scaled robust MAD + global/edge inlier gates (`>=72%` inliers, `>=68%` edge inliers), and polishes with **1:1 full-res sub-pixel refinement** (`1.0 -> 0.5 -> 0.25 px` on a 384px center crop).
 3. **Inter-Frame Exposure Equalization:** Matches each frame's linear mean luma to the anchor (clamped to `[0.84, 1.20]`).
 4. **Strip-Streamed Anti-Ghosting Fusion:** Streams 64–512 row horizontal strips (`RGBAf` linear for HQ RAW, linearized `RGBA8` for JPEG), computing full **3×3 (9-tap) RGB patch deltas** + **full-RGB local edge gradients** with a sharp **Tukey biweight cutoff** (`hard 0` past `1.30 × thr`) so moving subjects never ghost.
-5. **Output & Detail Polish:** Applies C1-smooth `tanh` highlight rolloff past `0.85` on linear RAW stacks, builds a ≤3072px ungraded master for Photo Lab, adds subtle `CISharpenLuminance` (`0.18` for HQ, `0.34` for >1.15× super-res), and hands off to `ImagePipeline.renderFullCI`.
+5. **Output & Detail Polish:** Applies C1-smooth `tanh` highlight rolloff past `0.85` on linear RAW stacks, builds a ≤4096px ungraded master for Auri Lab, adds subtle `CISharpenLuminance` (`0.18` for HQ, `0.22` after shift-and-add, `0.34` for the resampling fallback), and hands off to `ImagePipeline.renderFullCI`.
+
+#### 2× Sub-Pixel Shift-and-Add (12MP Ultra Pixel)
+`mergeMultiFrameCI` solves each frame's alignment as a matrix (`computeHomographyMatrix`) and `SubPixelSuperResEngine` reads the frame's untouched native pixels: every output pixel gathers the 3×3 native pixels around its true position, weighted by an edge-following Gaussian (σ `0.27` px base, stretched along edges), frame sharpness and a 3×3 motion check. Where only the anchor contributed (movement), a clamped cubic upscale of the anchor takes over. It runs in 256-row strips in linear light. If Metal, disk or alignment fails, the resampling merge above runs instead. Tests: `scripts/superres/run_tests.sh`.
+
+#### Auri Library
+Every capture mode also stores its **ungraded** master plus an editable recipe in `Application Support/AuriLibrary` (`AuriLibraryStore`). RAW 1× HDR+ and Process Zero store a 10-bit HEIC of the RAW development, not Apple's JPEG. Lab exposure (±2 EV) is applied in linear light before the look. The storage limit (default 3 GB) removes the oldest photos that are not favorites. Tests: `scripts/library/run_tests.sh`.
 
 ---
 

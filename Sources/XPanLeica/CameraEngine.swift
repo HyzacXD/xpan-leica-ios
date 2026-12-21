@@ -468,6 +468,11 @@ final class CameraEngine: NSObject, ObservableObject {
         var jpegData: Data?
         var timeoutWork: DispatchWorkItem?
         var metricDepth: ApertureDepthMap? = nil
+        // State at the shutter press: by the time the photo arrives the phone may be turned or on another lens
+        let shutterOrientation: Int
+        let wasLiDARDevice: Bool
+        let deviceZoom: Double
+        let focusMirrored: Bool
     }
 
     /// B4: Mutable single-owner payload boxes so input Data / CIImage arrays are released BEFORE full-res grading/finalize!
@@ -905,6 +910,7 @@ final class CameraEngine: NSObject, ObservableObject {
     /// Turns LiDAR depth on or off. Safe to call at any time; a no-op on phones without LiDAR.
     func setLiDARDepthWanted(_ wanted: Bool) {
         lidarWantedBox.withLock { $0 = wanted }
+        if !wanted { ApertureDepthEstimator.shared.clearLiDAR() }
         sessionQueue.async { [weak self] in self?.applyLiDARPreference() }
     }
 
@@ -1156,6 +1162,12 @@ final class CameraEngine: NSObject, ObservableObject {
             }
         }
         return orient
+    }
+
+    /// Normally both connections mirror the front camera; a sensor that supports it on only one of them needs the focus point flipped.
+    nonisolated private var photoMirroringDiffersFromPreview: Bool {
+        guard let photo = photoOutput.connection(with: .video), let preview = videoOutput.connection(with: .video) else { return false }
+        return photo.isVideoMirrored != preview.isVideoMirrored
     }
 
     // MARK: - Motion / Gravity Orientation & Spirit Level (Updates Isolated SpiritLevelState ONLY!)
@@ -1904,8 +1916,8 @@ final class CameraEngine: NSObject, ObservableObject {
                 }
                 return
             }
-            // Native 48MP Pro sensors fuse 4 aligned full-res frames synchronously; 12MP sensors run 5-frame 1.8x super-res!
-            captureMultiFrame(count: activeMaxPhotoMP >= 40 ? 4 : 5, mode: .up)
+            // Native 48MP Pro sensors fuse 4 aligned full-res frames synchronously; 12MP sensors run 6-frame 2x sub-pixel super-res!
+            captureMultiFrame(count: activeMaxPhotoMP >= 40 ? 4 : 6, mode: .up)
         }
     }
 
@@ -2166,6 +2178,19 @@ final class CameraEngine: NSObject, ObservableObject {
                 }
             }
 
+            // The Lab edits what the sensor development produced, not Apple's processed JPEG
+            var libraryParams = params
+            libraryParams.sceneTier = sceneTier
+            libraryParams.lunaBadgeText = "IRO.\(mode.lunaBadgeSuffix)"
+            let libraryMaster: AuriLibraryStore.Master
+            if usedRawPipeline, let dng {
+                libraryMaster = .raw(dng, style: algo == .processZero ? .processZero : .rawHdr, iso: Float(exif.iso ?? Int(isoFallback)))
+            } else {
+                libraryMaster = .image(img)
+            }
+            await AuriLibraryStore.shared.saveCapture(master: libraryMaster, graded: finalImg, params: libraryParams, exif: exif, mode: mode,
+                                                      algo: usedRawPipeline ? algo : .hardwareIsp, dng: dng)
+
             if keepOriginal {
                 _ = try? await ImagePipeline.shared.saveToPhotos(
                     image: img,
@@ -2177,7 +2202,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
             let entry = LutCatalog.shared.byKey(params.filterKey)
             let saveTag = usedRawPipeline ? "\(entry.name) · \(algo.shortTag)" : entry.name
-            let attachDng: Data? = (saveRawDng || algo == .processZero) ? dng : nil
+            let attachDng: Data? = saveRawDng ? dng : nil
             let canPair = !params.body.isXPan && !params.autoFrame
             // Never attach raw landscape ISP gainmap onto an upright-decoded/graded JPEG (causes 90° rotated ghost overlay in iOS Photos EDR!)
             let allowGainmap = false
@@ -2305,6 +2330,13 @@ final class CameraEngine: NSObject, ObservableObject {
             guard let finalImg = result.finalImg else {
                 throw NSError(domain: "XPanLeica", code: 21, userInfo: [NSLocalizedDescriptionKey: "Multi-frame merge failed"])
             }
+            if let ungraded = result.labMaster {
+                var libraryParams = params
+                libraryParams.sceneTier = sceneTier
+                libraryParams.lunaBadgeText = "IRO.\(mode.lunaBadgeSuffix)"
+                await AuriLibraryStore.shared.saveCapture(master: .image(ungraded), graded: finalImg, params: libraryParams, exif: capturedExif,
+                                                          mode: mode, algo: .hardwareIsp, dng: firstDng)
+            }
             let entry = LutCatalog.shared.byKey(params.filterKey)
             let tagSuffix = isRawMode ? (result.usedRealRaw ? "HQ RAW" : "HQ") : (isUltraPixel ? "UP" : "HQ")
             let canPair = !params.body.isXPan && !params.autoFrame
@@ -2355,8 +2387,8 @@ final class CameraEngine: NSObject, ObservableObject {
         isTripod: Bool
     ) async {
         let inputCount = payload.frames.count
-        let finalResult: (finalImg: UIImage?, ungradedMerged: UIImage?, frameCount: Int, aiDenoised: Bool) = autoreleasepool {
-            guard !payload.frames.isEmpty else { return (nil, nil, 0, false) }
+        let finalResult: (finalImg: UIImage?, ungradedMerged: UIImage?, frameCount: Int, aiDenoised: Bool, params: RenderParams) = autoreleasepool {
+            guard !payload.frames.isEmpty else { return (nil, nil, 0, false, params) }
             let nightISO = Float(exifFinal.iso ?? 1600)
             let nightExp = exifFinal.exposureTime ?? 0.08
             let acc = LunaNightAccumulator(width: dimW, height: dimH, iso: nightISO, exposureSec: nightExp)
@@ -2384,7 +2416,7 @@ final class CameraEngine: NSObject, ObservableObject {
             let defaults = UserDefaults.standard
             let aiOn = defaults.object(forKey: "night_ai_denoise") as? Bool ?? true
             let aiAmount = aiOn ? Float(defaults.object(forKey: "night_ai_denoise_amt") as? Double ?? 0.85) : 0
-            guard let merged = acc.finalize(neuralDenoise: aiAmount) else { return (nil, nil, 0, false) }
+            guard let merged = acc.finalize(neuralDenoise: aiAmount) else { return (nil, nil, 0, false, params) }
             var p = params
             p.isNightStack = true
             // Preserve true scene tier (avoid forcing night bin/shoulder when Night Mode was triggered in bright daylight)
@@ -2399,10 +2431,14 @@ final class CameraEngine: NSObject, ObservableObject {
                 applyCrop: false,
                 applyFrame: p.autoFrame
             )
-            return (rendered, merged, acc.frameCount, acc.usedNeuralDenoise)
+            return (rendered, merged, acc.frameCount, acc.usedNeuralDenoise, p)
         }
 
         if let img = finalResult.finalImg {
+            if let ungraded = finalResult.ungradedMerged {
+                await AuriLibraryStore.shared.saveCapture(master: .image(ungraded), graded: img, params: finalResult.params, exif: exifFinal,
+                                                          mode: .night, algo: .hardwareIsp, dng: nil)
+            }
             let entry = LutCatalog.shared.byKey(params.filterKey)
             do {
                 _ = try await ImagePipeline.shared.saveToPhotos(
@@ -2620,7 +2656,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let isRawMode = (mode == .hqRaw)
         let isUltraPixel = (mode == .up)
         let useNative48MP = isUltraPixel && activeMaxPhotoMP >= 40
-        let upscaleFactor: CGFloat = isUltraPixel ? (useNative48MP ? 1.0 : 1.8) : 1.0
+        let upscaleFactor: CGFloat = isUltraPixel ? (useNative48MP ? 1.0 : 2.0) : 1.0
 
         let initialLabel: String = {
             switch mode {
@@ -2649,7 +2685,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 // - HQ 12MP: .speed ZSL (~4 frames in ~0.35s)
                 // - HQ RAW: Bayer .speed at 1x or ProRAW .balanced
                 // - Ultra Pixel 48MP: .balanced (preserves full 48MP Quad-Bayer while pipelining exposures back-to-back!)
-                // - Ultra Pixel 12MP SR: .speed (5 crisp 12MP frames for 1.8x super-resolution)
+                // - Ultra Pixel 12MP SR: .speed (6 crisp 12MP frames for 2x sub-pixel super-resolution)
                 let burstPriority: AVCapturePhotoOutput.QualityPrioritization = {
                     if isUltraPixel { return useNative48MP ? .balanced : .speed }
                     if isRawMode { return .balanced }
@@ -2742,6 +2778,13 @@ final class CameraEngine: NSObject, ObservableObject {
                     await MainActor.run {
                         self.captureStageLabel = "ULTRA PIXEL · Saving..."
                         self.captureProgress = 0.88
+                    }
+                    if let ungraded = upResult.labMaster {
+                        var libraryParams = params
+                        libraryParams.sceneTier = tierVal
+                        libraryParams.lunaBadgeText = "IRO.\(mode.lunaBadgeSuffix)"
+                        await AuriLibraryStore.shared.saveCapture(master: .image(ungraded), graded: finalImg, params: libraryParams, exif: capturedExif,
+                                                                  mode: mode, algo: .hardwareIsp, dng: nil)
                     }
                     let entry = LutCatalog.shared.byKey(params.filterKey)
                     _ = try await ImagePipeline.shared.saveToPhotos(
@@ -3439,6 +3482,13 @@ final class CameraEngine: NSObject, ObservableObject {
             }.value
 
             if let img = finalResult.finalImg {
+                if let ungraded = finalResult.ungradedRaw {
+                    var libraryParams = params
+                    libraryParams.sceneTier = measuredTier
+                    libraryParams.lunaBadgeText = "IRO. \(leMode.fullTitle)"
+                    await AuriLibraryStore.shared.saveCapture(master: .image(ungraded), graded: img, params: libraryParams, exif: exif,
+                                                              mode: .longExp, algo: .hardwareIsp, dng: nil)
+                }
                 let entry = LutCatalog.shared.byKey(params.filterKey)
                 _ = try? await ImagePipeline.shared.saveToPhotos(image: img, exif: exif, filterName: "\(entry.name) \(leMode.fullTitle)", allowGainmap: false)
                 await MainActor.run {
@@ -3600,6 +3650,10 @@ final class CameraEngine: NSObject, ObservableObject {
                         return (rendered, blended)
                     }.value
                     if let out = result.finalImg {
+                        if let ungraded = result.blended {
+                            await AuriLibraryStore.shared.saveCapture(master: .image(ungraded), graded: out, params: params, exif: exif,
+                                                                      mode: .doubleExp, algo: .hardwareIsp, dng: nil)
+                        }
                         let entry = LutCatalog.shared.byKey(params.filterKey)
                         _ = try await ImagePipeline.shared.saveToPhotos(image: out, exif: exif, filterName: "\(entry.name) 2x")
                         await MainActor.run {
@@ -3718,7 +3772,7 @@ final class CameraEngine: NSObject, ObservableObject {
                     once.resume(throwing: NSError(domain: "XPanLeica", code: 33, userInfo: [NSLocalizedDescriptionKey: "Camera session is not running"]))
                     return
                 }
-                self.applyPhotoOrientation(override: orientationOverride)
+                let orient = self.applyPhotoOrientation(override: orientationOverride)
                 let settings = self.buildPhotoSettings(
                     wantRaw: wantRaw,
                     preferBayerOnly: preferBayerOnly,
@@ -3743,7 +3797,11 @@ final class CameraEngine: NSObject, ObservableObject {
                     dataPromise: nil,
                     rawData: nil,
                     jpegData: nil,
-                    timeoutWork: timeoutWork
+                    timeoutWork: timeoutWork,
+                    shutterOrientation: orient.rawValue,
+                    wasLiDARDevice: self.currentDevice?.deviceType == .builtInLiDARDepthCamera,
+                    deviceZoom: Double(self.currentDevice?.videoZoomFactor ?? 1),
+                    focusMirrored: self.photoMirroringDiffersFromPreview
                 )
                 self.captureMapLock.unlock()
                 self.sessionQueue.asyncAfter(deadline: .now() + timeoutSec, execute: timeoutWork)
@@ -3781,7 +3839,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 dataPromise.resolve(.failure(err))
                 return
             }
-            self.applyPhotoOrientation(override: orientationOverride)
+            let orient = self.applyPhotoOrientation(override: orientationOverride)
             let settings = self.buildPhotoSettings(
                 wantRaw: wantRaw,
                 preferBayerOnly: preferBayerOnly,
@@ -3808,7 +3866,11 @@ final class CameraEngine: NSObject, ObservableObject {
                 dataPromise: dataPromise,
                 rawData: nil,
                 jpegData: nil,
-                timeoutWork: timeoutWork
+                timeoutWork: timeoutWork,
+                shutterOrientation: orient.rawValue,
+                wasLiDARDevice: self.currentDevice?.deviceType == .builtInLiDARDepthCamera,
+                deviceZoom: Double(self.currentDevice?.videoZoomFactor ?? 1),
+                focusMirrored: self.photoMirroringDiffersFromPreview
             )
             self.captureMapLock.unlock()
             self.sessionQueue.asyncAfter(deadline: .now() + timeoutSec, execute: timeoutWork)
@@ -3908,6 +3970,7 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
                     paramsLock.lock()
                     _renderParams.sceneTier = tier
                     _renderParams.exposureSec = exp
+                    _renderParams.lensAperture = ap
                     _renderParams.zoomRatio = Float(max(0.5, prevTele.zoom))
                     paramsLock.unlock()
                     onMainAsync {
@@ -3985,7 +4048,8 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
             if !nightActive {
                 var params = renderParams
                 params.aperture.orientation = orientationBox.withLock { $0.rawValue }
-                let iso = telemetryBox.withLock { $0.iso }
+                let (iso, zoom) = telemetryBox.withLock { ($0.iso, $0.zoom) }
+                params.aperture.depthZoom = Double(max(1, zoom)) // LiDAR only runs on the main camera, where display zoom is digital zoom
                 previewView.renderOffMainThread(rawCI: rawCI) { fittedCI in
                     ImagePipeline.shared.applyGrading(to: fittedCI, params: params, iso: iso, isPreview: true)
                 }
@@ -4080,7 +4144,9 @@ extension CameraEngine: AVCapturePhotoCaptureDelegate {
         }
         var exif = ImagePipeline.shared.extractExif(from: jpg)
         exif.metricDepth = entry.metricDepth
-            ?? ApertureDepthEstimator.shared.recentLiDAR(orientation: orientationBox.withLock { $0.rawValue })
+            ?? (entry.wasLiDARDevice ? ApertureDepthEstimator.shared.recentLiDAR(orientation: entry.shutterOrientation) : nil)
+        exif.depthZoom = entry.deviceZoom
+        exif.focusMirrored = entry.focusMirrored
         let snapTele = telemetryBox.withLock { $0 }
         if exif.focal35 == nil { exif.focal35 = snapTele.focalMM }
         if exif.iso == nil { exif.iso = Int(snapTele.iso) }

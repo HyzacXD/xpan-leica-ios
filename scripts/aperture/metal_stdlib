@@ -1,4 +1,4 @@
-// Minimal CPU stand-in for <metal_stdlib>: just enough to compile and run ApertureShaders.source with clang++.
+// Minimal CPU stand-in for <metal_stdlib>: just enough to compile and run ApertureShaders.source and SuperResShaders.source with clang++.
 #pragma once
 #include <cmath>
 #include <cstdint>
@@ -7,6 +7,7 @@
 typedef unsigned int uint;
 #define kernel
 #define constant const
+#define device
 namespace metal {
 struct float2; struct float3; struct float4;
 struct float2 { float x, y; float2() : x(0), y(0) {} explicit float2(float a) : x(a), y(a) {} float2(float a, float b) : x(a), y(b) {} };
@@ -54,6 +55,7 @@ inline float log2(float a) { return std::log2(a); }
 inline float sqrt(float a) { return std::sqrt(a); }
 inline float sin(float a) { return std::sin(a); }
 inline float cos(float a) { return std::cos(a); }
+inline float atan2(float a, float b) { return std::atan2(a, b); }
 inline float fabs(float a) { return std::fabs(a); }
 inline float floor(float a) { return std::floor(a); }
 enum class coord { normalized }; enum class address { clamp_to_edge }; enum class filter { linear };

@@ -429,6 +429,7 @@ struct FilterLibrarySheet: View {
         "xpan_velvia50": "Deep landscape saturation",
         "xpan_trix400": "Gritty classic 400 B&W",
         "xpan_cinestill800t": "Tungsten red halation",
+        "xpan_vivo_film": "Warm cream & teal cinema film",
 
         // Film Stocks (21)
         "film_cc": "Crisp positive film",
@@ -475,7 +476,8 @@ struct FilterLibrarySheet: View {
         "vid_summer": "Bright nostalgic summer",
         "vid_wind": "Airy indie film tone",
 
-        // Portrait (29)
+        // Portrait (30)
+        "xpan_zeiss_portrait": "Crisp clear Zeiss skin tones",
         "pstyle_hc": "Bold street contrast",
         "pstyle_ht": "Crisp street texture",
         "pstyle_bw": "Gritty street B&W",

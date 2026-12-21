@@ -252,7 +252,7 @@ enum NormalAlgo: Int, CaseIterable, Codable, Identifiable {
         case .rawHdr:
             return "16-bit linear CIRAWFilter development with highlight recovery, shadow latitude, and natural micro-detail."
         case .processZero:
-            return "Minimal Bayer RAW development (0 NR, 0 sharpening, 0 local tone mapping) for pure, organic optical sensor rendering."
+            return "Minimal Bayer RAW development (0 NR, 0 sharpening, 0 local tone mapping) for pure, organic optical sensor rendering. Saves a JPEG; the DNG is added only when Save RAW (DNG) is on."
         }
     }
 }
@@ -330,7 +330,7 @@ enum LongExposureMode: Int, CaseIterable, Codable, Identifiable {
     }
 }
 
-enum SceneTier: Int {
+enum SceneTier: Int, Codable {
     case daylight = 0
     case indoor = 1
     case dim = 2
@@ -533,6 +533,7 @@ struct XPanFilterMath: Hashable, Codable {
     var hr: Float?   // highlight R (-40..40)
     var hg: Float?   // highlight G
     var hb: Float?   // highlight B
+    var hk: Bool?    // highlight S-curve slope protection above 0.72 (v8)
 }
 
 struct FilterEntry: Identifiable, Hashable, Codable {
@@ -582,6 +583,8 @@ struct ExifMetadata {
     var rawProperties: [CFString: Any] = [:]
     var hdrGainmapAuxiliary: [AnyHashable: Any]? = nil
     var metricDepth: ApertureDepthMap? = nil // LiDAR, gravity-upright
+    var depthZoom: Double = 1 // digital zoom at the shutter press; `metricDepth` is not cropped by it
+    var focusMirrored = false // photo and viewfinder disagree about mirroring, so the tapped point must flip
     var make: String?
     var model: String?
     var lensModel: String?
@@ -668,8 +671,10 @@ struct RenderParams: Equatable {
     var isNightStack: Bool = false
     var exposureSec: Double = 1.0 / 120.0
     var zoomRatio: Float = 1.0
+    var lensAperture: Double = 1.8 // f-number of the real lens, not of the simulated aperture
     var palette: PaletteSelection = PaletteSelection()
     var adjust: ColorAdjust = ColorAdjust()
+    var exposureEV: Double = 0 // Lab exposure, applied to the ungraded picture
     var aperture: ApertureParams = ApertureParams()
     var body: CaptureBody = .photo43
     var frameStyle: FrameStyle = .none
@@ -733,6 +738,14 @@ final class AppSettings: ObservableObject {
     @Published var customSubtitle: String { didSet { UserDefaults.standard.set(customSubtitle, forKey: "custom_sub") } }
     @Published var masterLensLabel: String { didSet { UserDefaults.standard.set(masterLensLabel, forKey: "master_lens") } }
 
+    // Auri Library. Captures finish off the main actor and read these keys straight from UserDefaults
+    static let libraryEnabledKey = "auri_library_on", libraryKeepDngKey = "auri_library_dng", libraryCapKey = "auri_library_cap_gb"
+    static let libraryDefaultCapGB = 3.0
+    static let libraryCapSteps: [Double] = [1, 3, 5, 10, 0] // 0 = unlimited
+    @Published var saveToAuriLibrary: Bool { didSet { UserDefaults.standard.set(saveToAuriLibrary, forKey: Self.libraryEnabledKey) } }
+    @Published var keepRawDngInAuriLibrary: Bool { didSet { UserDefaults.standard.set(keepRawDngInAuriLibrary, forKey: Self.libraryKeepDngKey) } }
+    @Published var auriLibraryCapGB: Double { didSet { UserDefaults.standard.set(auriLibraryCapGB, forKey: Self.libraryCapKey) } }
+
     static let nightDurationSteps = [3, 5, 8, 10]
     static let longExpDurationSteps = [0, 2, 4, 8, 15, 30] // 0 = BULB (manual stop)
 
@@ -779,6 +792,9 @@ final class AppSettings: ObservableObject {
         self.customDeviceName = d.string(forKey: "custom_dev") ?? ""
         self.customSubtitle = d.string(forKey: "custom_sub") ?? ""
         self.masterLensLabel = d.string(forKey: "master_lens") ?? "SUMMILUX-M 1:1.4/35 ASPH."
+        self.saveToAuriLibrary = d.object(forKey: Self.libraryEnabledKey) as? Bool ?? true
+        self.keepRawDngInAuriLibrary = d.bool(forKey: Self.libraryKeepDngKey)
+        self.auriLibraryCapGB = d.object(forKey: Self.libraryCapKey) as? Double ?? Self.libraryDefaultCapGB
     }
 
     func cycleNightDuration() {

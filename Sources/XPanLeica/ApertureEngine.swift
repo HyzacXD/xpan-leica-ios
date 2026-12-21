@@ -76,6 +76,10 @@ final class ApertureEngine: @unchecked Sendable {
     private let lightQueue = DispatchQueue(label: "com.xpanleica.aperture.lights", qos: .userInitiated)
     private var liveLights: ApertureLightMap?
     private var liveLightsTexture: MTLTexture?
+    private var liveLightsTime: CFAbsoluteTime = 0
+    private var liveLightsSize = (0, 0)
+    /// Bumped by `resetLiveCaches`, so a probe still on the GPU cannot bring old lights back.
+    private var liveLightsGeneration = 0
     private var lightsBusy = false
     private var slowestLiveFrame = 0.0
     private var lastStillTime = 0.0
@@ -122,7 +126,7 @@ final class ApertureEngine: @unchecked Sendable {
     // MARK: Public entry point
 
     /// Returns `input` untouched whenever the effect is off or cannot run.
-    func apply(to input: CIImage, params: ApertureParams, iso: Float, exposureSec: Double, isPreview: Bool) -> CIImage {
+    func apply(to input: CIImage, params: ApertureParams, iso: Float, exposureSec: Double, lensAperture: Double, isPreview: Bool) -> CIImage {
         guard params.enabled, isReady, let lane = isPreview ? liveLane : stillLane else { return input }
         let started = CFAbsoluteTimeGetCurrent()
         defer {
@@ -136,6 +140,7 @@ final class ApertureEngine: @unchecked Sendable {
         let optics = ApertureOptics.resolve(params)
         let wantsBokeh = optics.blurFraction * Double(max(w, h)) > 1.5
         let wantsStars = optics.rayStrength > 0.01
+        if isPreview && !wantsBokeh { ApertureDepthEstimator.shared.clearLiDAR() }
         guard wantsBokeh || wantsStars else { return input }
 
         let estimator = ApertureDepthEstimator.shared
@@ -145,8 +150,18 @@ final class ApertureEngine: @unchecked Sendable {
 
         return autoreleasepool {
             render(input, width: w, height: h, params: params, optics: optics, scene: scene, stars: wantsStars, iso: iso,
-                   ev100: ApertureLightMap.ev100(iso: iso, exposureSec: exposureSec), lane: lane)
+                   ev100: ApertureLightMap.ev100(iso: iso, exposureSec: exposureSec, aperture: lensAperture), lane: lane)
         } ?? input
+    }
+
+    /// Forgets everything carried over between viewfinder frames. Call when the effect is switched off or the lens changes.
+    func resetLiveCaches() {
+        liveLock.withLock {
+            liveLights = nil
+            liveLightsTexture = nil
+            liveLightsTime = 0
+            liveLightsGeneration += 1
+        }
     }
 
     // MARK: Rendering
@@ -170,7 +185,7 @@ final class ApertureEngine: @unchecked Sendable {
 
         var blurred: MTLTexture = black
         if let scene = scene {
-            let hw = (w + 1) / 2, hh = (h + 1) / 2
+            let (hw, hh) = ApertureOptics.bokehBuffer(width: w, height: h)
             u.halfW = Float(hw)
             u.halfH = Float(hh)
             u.maxRadius = Float(optics.blurFraction) * Float(max(hw, hh))
@@ -302,10 +317,15 @@ final class ApertureEngine: @unchecked Sendable {
         let k = Float(ApertureLightMap.longEdge) / Float(max(src.width, src.height))
         let w = max(1, Int(Float(src.width) * k)), h = max(1, Int(Float(src.height) * k))
         if lane.live {
-            let (go, current): (Bool, MTLTexture?) = liveLock.withLock {
+            let now = CFAbsoluteTimeGetCurrent()
+            let (go, current, previous, generation): (Bool, MTLTexture?, [ApertureLight], Int) = liveLock.withLock {
+                if now - liveLightsTime > 1 || liveLightsSize != (w, h) {
+                    liveLights = nil
+                    liveLightsTexture = nil
+                }
                 let g = !lightsBusy
                 if g { lightsBusy = true }
-                return (g, liveLightsTexture)
+                return (g, liveLightsTexture, liveLights?.lights ?? [], liveLightsGeneration)
             }
             guard go else { return current }
             guard let probe = texture(w, h, .rgba32Float, .shared), let cb = lane.queue.makeCommandBuffer() else {
@@ -313,15 +333,23 @@ final class ApertureEngine: @unchecked Sendable {
                 return current
             }
             encode(cb, "ap_probe", [src, probe], w, h)
-            cb.addCompletedHandler { [self] _ in
+            cb.addCompletedHandler { [self] done in
+                // A failed pass leaves garbage in `probe`
+                guard done.status == .completed, done.error == nil else {
+                    liveLock.withLock { lightsBusy = false }
+                    return
+                }
                 lightQueue.async { [self] in
-                    var map = detect(probe, ev100: ev100)
+                    var map = detect(probe, ev100: ev100, previous: previous)
                     liveLock.withLock {
+                        guard generation == liveLightsGeneration else { lightsBusy = false; return }
                         // Fade instead of popping; stale cells are harmless because the pixel must also be bright
                         if let old = liveLights, old.mask.count == map.mask.count {
                             for i in map.mask.indices { map.mask[i] = max(map.mask[i], UInt8(Float(old.mask[i]) * 0.7)) }
                         }
                         liveLights = map
+                        liveLightsTime = CFAbsoluteTimeGetCurrent()
+                        liveLightsSize = (w, h)
                         liveLightsTexture = map.mask.contains { $0 > 3 } ? upload(map) : nil
                         lightsBusy = false
                     }
@@ -337,12 +365,12 @@ final class ApertureEngine: @unchecked Sendable {
         return map.lights.isEmpty ? nil : upload(map)
     }
 
-    private func detect(_ probe: MTLTexture, ev100: Float) -> ApertureLightMap {
+    private func detect(_ probe: MTLTexture, ev100: Float, previous: [ApertureLight] = []) -> ApertureLightMap {
         var v = [Float](repeating: 0, count: probe.width * probe.height * 4)
         v.withUnsafeMutableBytes {
             probe.getBytes($0.baseAddress!, bytesPerRow: probe.width * 16, from: MTLRegionMake2D(0, 0, probe.width, probe.height), mipmapLevel: 0)
         }
-        return ApertureLightMap.detect(probe: v, width: probe.width, height: probe.height, ev100: ev100)
+        return ApertureLightMap.detect(probe: v, width: probe.width, height: probe.height, ev100: ev100, previousLights: previous)
     }
 
     private func upload(_ map: ApertureLightMap) -> MTLTexture? {
