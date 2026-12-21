@@ -295,7 +295,18 @@ final class CameraEngine: NSObject, ObservableObject {
     private nonisolated(unsafe) var _renderParams = RenderParams()
     nonisolated var renderParams: RenderParams {
         get { paramsLock.lock(); defer { paramsLock.unlock() }; return _renderParams }
-        set { paramsLock.lock(); _renderParams = newValue; paramsLock.unlock() }
+        set {
+            paramsLock.lock()
+            let lightChanged = _renderParams.authenticLighting != newValue.authenticLighting
+            _renderParams = newValue
+            paramsLock.unlock()
+            if lightChanged {
+                sessionQueue.async { [weak self] in
+                    guard let self, let dev = self.currentDevice else { return }
+                    self.applyToneMapping(to: dev)
+                }
+            }
+        }
     }
 
     // Lock-protected telemetry snapshot for thread-safe reads on videoQueue, sessionQueue, photoOutput, and async Tasks (H-N3)
@@ -775,6 +786,17 @@ final class CameraEngine: NSObject, ObservableObject {
         return true
     }
 
+    /// Authentic Lighting: one tone curve for the whole picture instead of Apple's local HDR. This also switches off multi-frame
+    /// fusion and applies to the viewfinder. Attaching a camera resets it, so call this after every commitConfiguration.
+    nonisolated private func applyToneMapping(to dev: AVCaptureDevice) {
+        let on = renderParams.authenticLighting
+        withDeviceLock(dev) { dev in
+            // Setting it on an unsupported format throws an Objective-C exception
+            guard dev.activeFormat.isGlobalToneMappingSupported, dev.isGlobalToneMappingEnabled != on else { return }
+            dev.isGlobalToneMappingEnabled = on
+        }
+    }
+
     nonisolated private func cancelAllPendingCaptures(message: String) {
         captureMapLock.lock()
         let entries = Array(pendingCaptures.values)
@@ -860,6 +882,7 @@ final class CameraEngine: NSObject, ObservableObject {
             self.configurePhotoOutputCapabilities(for: dev)
             self.updateVideoConnections()
             self.session.commitConfiguration()
+            self.applyToneMapping(to: dev)
 
             // Always engage Continuous AF-C & Continuous AE-C immediately on start!
             self.configureContinuousAutoFocus(on: dev, zoomFactor: 1.0)
@@ -1380,6 +1403,7 @@ final class CameraEngine: NSObject, ObservableObject {
             configurePhotoOutputCapabilities(for: targetDev)
             updateVideoConnections()
             session.commitConfiguration()
+            applyToneMapping(to: targetDev)
             installSubjectAreaObserver(for: targetDev)
             let devRef = targetDev
             onMainAsync { [weak self] in
@@ -2139,7 +2163,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
                 // True 16-bit linear CIRAWFilter path for RAW 1x HDR+ and Process Zero!
                 if needRawForAlgo, let rawData = dng {
-                    let rawStyle: RawDevelopmentStyle = (algo == .processZero) ? .processZero : .rawHdr
+                    let rawStyle = RawDevelopmentStyle.forPhoto(processZero: algo == .processZero, authenticLighting: params.authenticLighting)
                     if let developedCI = ImagePipeline.shared.developRawDng(
                         data: rawData,
                         style: rawStyle,
@@ -2184,7 +2208,7 @@ final class CameraEngine: NSObject, ObservableObject {
             libraryParams.lunaBadgeText = "IRO.\(mode.lunaBadgeSuffix)"
             let libraryMaster: AuriLibraryStore.Master
             if usedRawPipeline, let dng {
-                libraryMaster = .raw(dng, style: algo == .processZero ? .processZero : .rawHdr, iso: Float(exif.iso ?? Int(isoFallback)))
+                libraryMaster = .raw(dng, style: .forPhoto(processZero: algo == .processZero, authenticLighting: params.authenticLighting), iso: Float(exif.iso ?? Int(isoFallback)))
             } else {
                 libraryMaster = .image(img)
             }
@@ -2285,7 +2309,7 @@ final class CameraEngine: NSObject, ObservableObject {
                     var ciFrames: [CIImage] = []
                     if isRawMode && !payload.rawDngs.isEmpty {
                         for dng in payload.rawDngs {
-                            if let devCI = ImagePipeline.shared.developRawDng(data: dng, style: .rawHdr, iso: currentISOVal) {
+                            if let devCI = ImagePipeline.shared.developRawDng(data: dng, style: .forPhoto(processZero: false, authenticLighting: params.authenticLighting), iso: currentISOVal) {
                                 ciFrames.append(devCI)
                             }
                         }
@@ -3714,8 +3738,10 @@ final class CameraEngine: NSObject, ObservableObject {
         let isChosenProRaw = chosenRaw.map { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) } ?? false
 
         let maxPrio = self.photoOutput.maxPhotoQualityPrioritization
+        // Authentic Lighting: least processing, also on lenses without global tone mapping. 48 MP keeps what its mode asked for.
+        let wantedPrio = renderParams.authenticLighting && !useMaxResolution ? .speed : qualityPriority
         let clampedPrio: AVCapturePhotoOutput.QualityPrioritization =
-            qualityPriority.rawValue <= maxPrio.rawValue ? qualityPriority : maxPrio
+            wantedPrio.rawValue <= maxPrio.rawValue ? wantedPrio : maxPrio
 
         let settings: AVCapturePhotoSettings
         if let rawType = chosenRaw {

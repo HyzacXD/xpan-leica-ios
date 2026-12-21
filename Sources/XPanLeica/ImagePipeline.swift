@@ -21,6 +21,8 @@ protocol NeuralStyleEngineProtocol: AnyObject {
 enum RawDevelopmentStyle {
     /// RAW 1x HDR+ / HQ RAW: 16-bit linear CIRAWFilter with highlight recovery, shadow latitude & gentle natural detail.
     case rawHdr
+    /// The same development without its HDR part, for Authentic Lighting.
+    case nativeLight
     /// Process Zero: Halide-inspired minimal Bayer RAW development (0 NR, 0 sharpening, 0 local tone-mapping).
     case processZero
     /// Night RAW Burst (`SoftwareRaw`): clean 16-bit linear RAW with zero local tone-mapping & minimal NR so multi-frame stacking preserves real photons!
@@ -172,6 +174,12 @@ enum LeicaFilterPipeline: Equatable {
     }
 }
 
+extension RawDevelopmentStyle {
+    static func forPhoto(processZero: Bool, authenticLighting: Bool) -> RawDevelopmentStyle {
+        processZero ? .processZero : authenticLighting ? .nativeLight : .rawHdr
+    }
+}
+
 final class ImagePipeline {
     static let shared = ImagePipeline()
 
@@ -267,14 +275,15 @@ final class ImagePipeline {
             out = curve.outputImage ?? out
             return normalizeOrigin(out)
 
-        case .rawHdr:
+        case .rawHdr, .nativeLight:
+            let hdr = style == .rawHdr
             // RAW 1x HDR+ / HQ RAW: leverage 12/14-bit linear sensor latitude for rich highlights & clean natural shadows.
             rawFilter.boostAmount = 0.78
-            rawFilter.boostShadowAmount = 0.58
-            rawFilter.shadowBias = 0.14
-            rawFilter.extendedDynamicRangeAmount = 0.85
+            rawFilter.boostShadowAmount = hdr ? 0.58 : 0
+            rawFilter.shadowBias = hdr ? 0.14 : 0
+            rawFilter.extendedDynamicRangeAmount = hdr ? 0.85 : 0
             if rawFilter.isLocalToneMapSupported {
-                rawFilter.localToneMapAmount = 0.42
+                rawFilter.localToneMapAmount = hdr ? 0.42 : 0
             }
             if rawFilter.isLuminanceNoiseReductionSupported {
                 // Subtle ISO-aware NR: clean flat skies/walls without ever smearing fine texture
@@ -298,7 +307,7 @@ final class ImagePipeline {
 
             guard var out = rawFilter.outputImage else { return nil }
             // Subtle highlight-preserving local dynamic range polish directly in 16-bit float working space
-            if let hs = CIFilter(name: "CIHighlightShadowAdjust") {
+            if hdr, let hs = CIFilter(name: "CIHighlightShadowAdjust") {
                 hs.setValue(out, forKey: kCIInputImageKey)
                 hs.setValue(0.18, forKey: "inputShadowAmount")
                 hs.setValue(0.86, forKey: "inputHighlightAmount")
@@ -375,7 +384,6 @@ final class ImagePipeline {
 
         var ci = input
         let extent = ci.extent
-        let originalInput = input
 
         // Resolve saved user preset if active
         var effectiveKey = params.filterKey
@@ -417,12 +425,16 @@ final class ImagePipeline {
                 ci = LeicaQuality80Engine.shared.applyChromaAndLowLightPass(to: ci, iso: iso, metrics: metrics)
             }
         }
+        // 0B. Authentic Lighting: undo the phone's HDR squeeze before any look, so every filter starts from natural light.
+        //     `metrics` were measured before this on purpose: adaptive looks must not "correct" the light back.
+        if params.authenticLighting { ci = NativeLightEngine.shared.apply(to: ci) }
+        let litInput = ci
+
         // Snapshot pre-grade/pre-shoulder reference for post-night LeicaDynamicRange (exact §1.3 luminance pairing!)
         let preGradeRef = ci
 
         // 1. Primary Filter — strictly routed per porting_spec.md §3.4 (no unrequested over-grading!)
         var ranNightShoulder = false
-        var ranPersonMask = false
         var ranLeicaStyleCore = false
 
         if scaledStrength > 0.002 {
@@ -591,13 +603,12 @@ final class ImagePipeline {
                 }
                 if !isPreview {
                     ci = LeicaQuality80Engine.shared.applyPersonMaskedFinish(
-                        original: originalInput,
+                        original: litInput,
                         graded: ci,
                         subjectLightLift: Float(0.08 * unitStrength),
                         skinProtectStrength: Float(0.32 * unitStrength),
                         isPreview: false
                     )
-                    ranPersonMask = true
                 }
 
             case .aiSceneLeica(let mappedScene):
@@ -670,21 +681,8 @@ final class ImagePipeline {
             ci = applyAuthenticLeicaApkLook(to: ci, isVibrant: true, strength: 0.90, isLowLight: isLowLight, metrics: metrics, iso: iso, zoomRatio: params.zoomRatio, isPreview: isPreview)
         }
 
-        // 2B. Dedicated Authentic Lighting Pipeline (DSLR Fixed-Exposure S-Curve + Optical Depth + Vision Person Mask!)
-        if params.authenticLighting {
-            ci = applyAuthenticLightingPipeline(
-                to: ci,
-                original: originalInput,
-                metrics: metrics,
-                iso: iso,
-                zoomRatio: params.zoomRatio,
-                isPreview: isPreview,
-                skipPersonMask: ranPersonMask
-            )
-        }
-
         // 2C. Single unified NightHighlights.shoulder (porting_spec.md §0.10 / §1.3 / §3.4 — C-N3 + C-F3):
-        //     Runs AT MOST ONCE across Authentic, Authentic Lighting, Night Stack, and all non-Log dark scenes!
+        //     Runs AT MOST ONCE across Authentic, Night Stack, and all non-Log dark scenes!
         if !isPreview && !ranNightShoulder && pipeline != .logProfile && pipeline != .customUserCube && (pipeline != .original || params.isNightStack) {
             ci = CameraLookToneEngine.shared.applyNightHighlightsShoulder(to: ci, metrics: metrics)
             ranNightShoulder = true
@@ -738,11 +736,10 @@ final class ImagePipeline {
             }
         }()
         let styleVig: Double = effectiveLeicaStyle == .authentic ? 0.62 : (effectiveLeicaStyle == .vibrant ? 0.24 : 0.0)
-        let authLightVig: Double = 0.0 // DslrAuthenticLightingEngine already performs linear-light cosine^4 optical falloff!
         // CameraLook cl_* already renders its exact ToneMath.film vignette (C-F1: never double with catalog Madrid vignette!)
         let catalogVig: Double = (pipeline == .cameraLookCLU1) ? 0.0 : (entry.defaultVignette * min(1.0, scaledStrength) * 1.4)
-        // Take max() once so Neural + Global Style + Authentic Lighting NEVER stack Madrid twice!
-        let baseVig: Double = max(max(neuralVig, catalogVig), max(styleVig, authLightVig))
+        // Take max() once so Neural + Global Style NEVER stack Madrid twice!
+        let baseVig: Double = max(max(neuralVig, catalogVig), styleVig)
         let effVig = min(1.0, baseVig + effectiveAdjust.vignetteBoost / 100.0)
 
         let neuralGrain: Double = {
@@ -793,54 +790,6 @@ final class ImagePipeline {
         }
 
         return ci.cropped(to: extent)
-    }
-
-        // MARK: - Authentic Lighting Pipeline (True DSLR Fixed-Exposure De-HDR S-Curve + Optical Depth + Vision Subject Separation)
-
-    private func applyAuthenticLightingPipeline(
-        to input: CIImage,
-        original: CIImage,
-        metrics: LeicaSceneMetrics,
-        iso: Float,
-        zoomRatio: Float,
-        isPreview: Bool,
-        skipPersonMask: Bool = false
-    ) -> CIImage {
-        // 1. Primary DSLR Fixed-Exposure De-HDR S-Curve + Linear Cosine^4 Optical Falloff (identical on preview & capture!)
-        var ci = DslrAuthenticLightingEngine.shared.applyDslrAuthenticLighting(
-            to: input,
-            metrics: metrics,
-            strength: 1.0
-        )
-
-        // 2. Subtle optical shading & micro-contrast from leica.apk .bin (NO HDR shadow lifting!)
-        if !isPreview {
-            if let sh = LeicaParamsShadingEngine.shared.applyAdaptiveLookupAndShading(
-                to: ci,
-                profile: .m9,
-                metrics: metrics,
-                zoomRatio: zoomRatio,
-                sceneName: "common",
-                applyShading: true,
-                lutStrength: 0.14,
-                shadingStrength: 0.45
-            ) {
-                ci = sh
-            }
-            // Note: NightHighlights.shoulder runs once in stage 2C of applyGrading (C-F3).
-        }
-
-        // 3. Vision Person-Masked DSLR Separation (never double-apply if portrait pipeline already masked!)
-        if !skipPersonMask {
-            ci = LeicaQuality80Engine.shared.applyPersonMaskedFinish(
-                original: original,
-                graded: ci,
-                subjectLightLift: 0.03,
-                skinProtectStrength: 0.28,
-                isPreview: isPreview
-            )
-        }
-        return ci
     }
 
     // MARK: - Authentic leica.apk Pipeline (Full-Res: FilmInput + B43Tone + LeicaDaylight + M9.bin + IPE + NightShoulder; Preview: Fast cv_bixi + Daylight)

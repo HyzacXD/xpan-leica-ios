@@ -37,7 +37,7 @@ struct AuriLibraryView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 chips
-                if visible.isEmpty { empty } else { grid }
+                if visible.isEmpty { empty } else { grid.overlay(alignment: .bottomTrailing) { selectButton } }
                 if selecting { selectionBar }
             }
             .background(Color(red: 0.055, green: 0.055, blue: 0.065).ignoresSafeArea())
@@ -57,13 +57,7 @@ struct AuriLibraryView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Done", action: onDone).foregroundColor(.white)
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button(selecting ? "Cancel" : "Select") {
-                        selecting.toggle()
-                        selected = []
-                    }
-                    .foregroundColor(.white)
-                    .disabled(store.assets.isEmpty)
+                ToolbarItem(placement: .topBarTrailing) {
                     PhotosPicker(selection: $pickerItem, matching: .images) {
                         Text("Photos").fontWeight(.semibold).foregroundColor(XPanTheme.orange)
                     }
@@ -157,16 +151,44 @@ struct AuriLibraryView: View {
                 }
             }
         }
+        .contentMargins(.bottom, selecting ? 0 : 76, for: .scrollContent) // the last row can scroll clear of the button
     }
 
+    @ViewBuilder private var selectButton: some View {
+        if !selecting {
+            Button { setSelecting(true) } label: {
+                Label("Select", systemImage: "checkmark.circle")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
+            }
+            .buttonStyle(.plain)
+            .padding(16)
+        }
+    }
+
+    private func setSelecting(_ on: Bool) {
+        withAnimation(.easeOut(duration: 0.18)) { selecting = on }
+        selected = []
+    }
+
+    /// Cancel sits where the Select button was.
     private var selectionBar: some View {
-        HStack {
-            Button("Export to Photos", action: exportSelected).foregroundColor(XPanTheme.orange)
+        HStack(spacing: 24) {
+            Group {
+                Button("Export to Photos", action: exportSelected).foregroundColor(XPanTheme.orange)
+                Button("Delete", role: .destructive) { confirmDelete = true }.foregroundColor(.red)
+            }
+            .disabled(selected.isEmpty)
+            .opacity(selected.isEmpty ? 0.4 : 1)
             Spacer()
-            Button("Delete", role: .destructive) { confirmDelete = true }.foregroundColor(.red)
+            Button("Cancel") { setSelecting(false) }.foregroundColor(.white)
         }
         .font(.system(size: 15, weight: .semibold))
-        .disabled(selected.isEmpty)
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
         .background(Color(white: 0.1))

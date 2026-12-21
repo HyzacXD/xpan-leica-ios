@@ -12,7 +12,7 @@ Every capture mode produces a base frame (single ISP JPEG, 16-bit developed RAW 
 flowchart TD
     A["Sensor Capture Mode\n(Normal / Fast / Burst / HQ / HQ RAW / UP / Night / Long Exp / Double Exp)"] --> B["Optional Pre-Grading Stage\n(CIRAWFilter 16-bit develop / Homography Multi-Frame Merge /\nLunaNightAccumulator / LongExposureAccumulator / DoubleExp Blend)"]
     B --> C["Aspect Crop (cropToBody)\nXPAN 65:24 long-edge · 4:3 · 3:2 · 16:9 · 1:1\n(Night & Long Exp crop before accumulation)"]
-    C --> D["ImagePipeline.applyGrading\nStage 0: Quality80 Head\nStage 1: Primary Filter (1 of 21 pipelines)\nStage 2: Global Leica Style (AUTH / VIB)\nStage 2B: Authentic Lighting (DSLR De-HDR + Person Mask)\nStage 2C: NightHighlights.shoulder (max once)\nStage 2D: LeicaDynamicRange (Night stacks only)\nStage 3: 2D Tone × Color Palette\nStage 4: Pro Manual Color Adjustments (PaletteValues)\nStage 5: Halation / Bloom / Sharpen + Single MadridShader Finish"]
+    C --> D["ImagePipeline.applyGrading\nStage 0: Quality80 Head\nStage 0B: Authentic Lighting (de-HDR)\nStage 1: Primary Filter (1 of 21 pipelines)\nStage 2: Global Leica Style (AUTH / VIB)\nStage 2C: NightHighlights.shoulder (max once)\nStage 2D: LeicaDynamicRange (Night stacks only)\nStage 3: 2D Tone × Color Palette\nStage 4: Pro Manual Color Adjustments (PaletteValues)\nStage 5: Halation / Bloom / Sharpen + Single MadridShader Finish"]
     D --> E["Optional Corner Badge (LUNA.) & Frame Watermark (24 styles)"]
     E --> F["JPEG Export (0.97 quality) + EXIF + Optional DNG Pairing -> Photos"]
 ```
@@ -144,7 +144,7 @@ All 6 modes finish in `LongExposureAccumulator.render()` with per-mode XML RGB g
 > - **Top-Bar `LEICA` Global Toggle (`AUTH` / `VIB`):** Runs in **Stage 2 — AFTER the Primary Filter (Stage 1)**, at `0.90` strength.
 >   - **Anti-Double-Stack Guard:** If your Primary Filter is already one of the **7 core Leica style filters** (`Leica M9 Legendary`, `Leica M9 Vibrant`, `Leica M3 Monopan`, `Leica Authentic`, `Leica Vibrant`, `Leica CV Day`, `Leica CV Night`), Stage 2 is **automatically skipped** so Leica Authentic/Vibrant is never double-applied!
 > - **`Leica Authentic` / `Leica Vibrant` selected in the Filter Library:** Runs in **Stage 1 (as the Primary Filter)** at your Filter Strength slider value, and sets `ranLeicaStyleCore = true` so Stage 2 is skipped.
-> - **Top-Bar `LIGHT` Toggle (`Authentic Lighting`):** Runs in **Stage 2B — AFTER both the Primary Filter (Stage 1) and Global Leica Style (Stage 2)**.
+> - **Top-Bar `LIGHT` Toggle (`Authentic Lighting`):** Runs in **Stage 0B — BEFORE the Primary Filter and Global Leica Style**, so every look starts from natural light.
 
 ---
 
@@ -157,9 +157,9 @@ Before Stage 0, if a **Saved Custom Recipe (`SavedPreset`)** is selected, `apply
 | Stage | Name | Preview (`60fps`) | Full-Res / Lab | Exact Behavior & Conditions |
 | :---: | :--- | :---: | :---: | :--- |
 | **0** | **`Quality80` Head** | Skipped | Runs (except `logProfile`, `customUserCube`) | **Night stacks:** `QualityPass.finish` (`ChromaPass` Co/Cg denoise + Y-gated `LowLightPass` edge-preserving bilateral denoise + `SpatialPass.detail` unsharp micro-detail recovery).<br>**Other captures with `iso >= 360` or dim/dark:** `ChromaPass + LowLightPass`.<br>*Snapshots `preGradeRef` right after Stage 0 for Stage 2D.* |
+| **0B** | **Authentic Lighting (`LIGHT` toggle)** | Runs | Runs (identical) | `NativeLightEngine` (`native_light` kernel) gives squeezed light its range back, before any look. Capture also switches Apple HDR off. See `docs/AUTHENTIC_LIGHTING.md`. |
 | **1** | **Primary Filter** | Runs | Runs | Routes the active filter through **1 of 21 `LeicaFilterPipeline` paths** (see §4) when `scaledStrength > 0.002`. Sets flags: `ranLeicaStyleCore`, `ranPersonMask`, `ranNightShoulder`. |
 | **2** | **Global Leica Style (`AUTH` / `VIB`)** | Runs (proxy) | Runs (full engine) | **Runs AFTER Stage 1** at `strength = 0.90` if `effectiveLeicaStyle` is `.authentic` or `.vibrant` **AND** `!ranLeicaStyleCore`. Uses `applyAuthenticLeicaApkLook` (details below). |
-| **2B** | **Authentic Lighting (`LIGHT` toggle)** | Runs (DSLR shader + Vision mask) | Runs (DSLR shader + M9.bin + Vision mask) | **Runs AFTER Stage 1 & Stage 2** when `params.authenticLighting == true`:<br>1. `DslrAuthenticLightingEngine` (`dslr_authentic_lighting` Metal kernel: linear-light cosine⁴ optical falloff, fixed-exposure de-HDR S-curve, subtractive shadow color density, subtle cool-shadow/warm-highlight split-tone).<br>2. *(Full-res only)* `LeicaParamsShadingEngine` (`.m9`, `"common"`, LUT `0.14`, shading `0.45`).<br>3. `LeicaQuality80Engine.applyPersonMaskedFinish` (Vision person segmentation: `subjectLightLift: 0.03`, `skinProtectStrength: 0.28`) — **skipped** if Stage 1 (`portraitLeica`) already ran person masking! |
 | **2C** | **`NightHighlights.shoulder`** | Skipped | Runs (max once) | Triggers on dark scenes (`p50 < 0.30`, or forced by `hdr_flower` in Stage 1). Softly compresses highlights above `0.72` via `0.72 + 0.28u / (1 + 0.32u)`. Skipped for `logProfile`, `customUserCube`, and non-Night `original`. |
 | **2D** | **`LeicaDynamicRange`** | Skipped | Night stacks only | Runs at `strength = 0.85` on `isNightStack` (except `logProfile`), paired against `preGradeRef` from Stage 0 for shadow depth around `yH = 0.14` and highlight recovery above `0.65`. |
 | **3** | **2D Tone × Color Palette** | Runs | Runs | Applies `CIGammaAdjust` (`power = 2^(-0.5 * toneNorm)`) and `CIVibrance` (`amount = colorNorm * 0.65`). Note: `palette.color` also scales `colorCharacter` (`0.2..1.8`) in Stage 1! |
@@ -175,15 +175,14 @@ Before Stage 0, if a **Saved Custom Recipe (`SavedPreset`)** is selected, `apply
 
 ### Anti-Double-Stacking Rules (Vignette, Grain & Person Mask)
 
-- **Vignette (`effVig`):** Computed ONCE in Stage 5 via `max(neuralVig, catalogVig, styleVig, authLightVig) + vignetteBoost/100`:
+- **Vignette (`effVig`):** Computed ONCE in Stage 5 via `max(neuralVig, catalogVig, styleVig) + vignetteBoost/100`:
   - `neuralVig`: `0.72` (M9 Legendary, M3 Monopan), `0.42` (M9 Vibrant)
   - `styleVig`: `0.62` (Global Authentic), `0.24` (Global Vibrant) *(Note: still enters `max()` even if Stage 2 color pass was skipped by `ranLeicaStyleCore`)*
-  - `authLightVig`: `0.0` (Authentic Lighting already applies linear-light cosine⁴ optical falloff in Stage 2B)
   - `catalogVig`: `0.0` for `cameraLookCLU1` (`cl_*` already renders its own `ToneMath.film` vignette), otherwise `entry.defaultVignette * strength * 1.4`
 - **Grain (`effGrain`):** Computed ONCE in Stage 5 via `max(neuralGrain, catalogGrain) + grainBoost/100`:
   - `neuralGrain`: `0.26` (M9 Legendary & M9 Vibrant), `0.0` (M3 Monopan — `M3Mono` already renders bilinear 1400 px silver-halide grain)
   - `catalogGrain`: `0.0` for all `cl_*` Camera Looks (`ToneMath.film` already renders 3-band film grain), otherwise `entry.defaultGrain * strength`
-- **Vision Person Mask:** Runs at most once — if Stage 1 (`portraitLeica`) ran it, Stage 2B (`Authentic Lighting`) skips its person mask (`skipPersonMask: true`).
+- **Vision Person Mask:** Only Stage 1 (`portraitLeica`) runs it.
 
 ---
 
@@ -283,7 +282,7 @@ All 33 `scene_*` filters route to **`.aiSceneLeica(mappedScene)`**: 33³ PNG Cub
 | :--- | :--- | :--- |
 | **Core Grading & Multi-Frame Merge** | `ImagePipeline.swift` | `luts/catalog.json`, 200+ `luts/*.png` (198×198 33³ LUT strips) |
 | **Leica Neural M9 / M3 & Shaders** | `LeicaApkEngine.swift` | `leica_engine/m9_distill_weights.bin` (654,684 B), `leica_engine/b43tone_lut17.bin` (17³ delta LUT) |
-| **Leica Params Shading, LCT1, CLU1, Quality80, IPE & DSLR Authentic Lighting** | `LeicaReferenceAndTone.swift` | `leica_engine/leica_filter_param_m9_snapshot.bin`, `leica_filter_param_m3.bin`, `leica-color-v3.rgb`, `scene-transfer.bin`, `cameralook/tone-0..22.lut`, `ipe_ae_compact.json` |
+| **Leica Params Shading, LCT1, CLU1, Quality80, IPE** | `LeicaReferenceAndTone.swift` | `leica_engine/leica_filter_param_m9_snapshot.bin`, `leica_filter_param_m3.bin`, `leica-color-v3.rgb`, `scene-transfer.bin`, `cameralook/tone-0..22.lut`, `ipe_ae_compact.json` |
 | **Night AI Denoise (CNN)** | `IroNightDenoiseCore.swift`, `IroNightNeuralDenoiser.swift` | `leica_engine/iro_night_denoise_f16.bin`, `iro_night_denoise_check.bin` (built by `scripts/night_denoise/`) |
 | **Night Stack & 6-Mode Ambilight Long Exposure** | `LunaAiEngine.swift` | `leica_engine/ambilight_parameter.xml` |
 | **Capture Dispatcher, Hardware Lenses & Preview** | `CameraEngine.swift` | — |

@@ -1035,9 +1035,9 @@ final class LeicaApkEngine {
 
     /// Renders an upright CoreImage (`y=0` bottom) into an upright top-left Metal texture (`y=0` TOP of image) using `CIRenderDestination.isFlipped = true`.
     /// Guaranteed 100% coordinate match with `toBitmap:`, `m9_distill`, `LeicaDaylight`, `MadridShader`, `M3Mono`, and Vision masks!
-    func renderCIImageToTexture(_ ciImage: CIImage, width: Int, height: Int) -> MTLTexture? {
+    func renderCIImageToTexture(_ ciImage: CIImage, width: Int, height: Int, format: MTLPixelFormat = .bgra8Unorm) -> MTLTexture? {
         guard let queue = commandQueue,
-              let tex = makeTexture(width: width, height: height, format: .bgra8Unorm, usage: [.shaderWrite, .shaderRead]),
+              let tex = makeTexture(width: width, height: height, format: format, usage: [.shaderWrite, .shaderRead]),
               let cmdBuf = queue.makeCommandBuffer() else {
             return nil
         }
@@ -1056,7 +1056,7 @@ final class LeicaApkEngine {
         let dest = CIRenderDestination(
             width: width,
             height: height,
-            pixelFormat: .bgra8Unorm,
+            pixelFormat: format,
             commandBuffer: cmdBuf,
             mtlTextureProvider: { tex }
         )

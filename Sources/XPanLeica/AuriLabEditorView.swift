@@ -31,11 +31,11 @@ struct AuriLabRootView: View {
                     PhotoLabView(source: .session(img, sessionExif), onLibrary: { route = .library }, onDone: { dismiss() })
                 }
             case nil:
-                ZStack(alignment: .topTrailing) {
+                ZStack(alignment: .top) {
                     Color.black.ignoresSafeArea()
                     ProgressView("Finishing your photo…").tint(XPanTheme.orange).foregroundColor(.white)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Button("Done") { dismiss() }.foregroundColor(.white).padding()
+                    BackToCameraButton { dismiss() }.frame(maxWidth: .infinity)
                 }
             }
         }
@@ -51,6 +51,22 @@ struct AuriLabRootView: View {
         if sessionImage != nil { route = .session; return }
         guard store.isLoaded, store.pendingSaves == 0 else { return }
         route = store.assets.first.map { .asset($0.id) } ?? .library
+    }
+}
+
+/// Small arrow at the very top of the editor.
+private struct BackToCameraButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.compact.down")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundColor(.white.opacity(0.8))
+                .frame(width: 72, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Back to camera")
     }
 }
 
@@ -149,6 +165,8 @@ struct PhotoLabView: View {
     @State private var searchQuery = ""
     @GestureState private var comparing = false
     @State private var lastCompare = Date.distantPast
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.3, dampingFraction: 0.85))) private var pull: CGFloat = 0
+    @State private var leavingAt: CGFloat = 0 // keeps the page where the finger let go while the cover closes
     @State private var showInfo = false
     @State private var exporting = false
     @State private var alertMsg: String?
@@ -208,6 +226,9 @@ struct PhotoLabView: View {
                 Text("Saves the look, strength, Leica style, palette and color adjustments as a reusable filter.")
             }
         }
+        .offset(y: max(pull, leavingAt))
+        .background(Color.black.ignoresSafeArea())
+        .accessibilityAction(.escape, backToCamera)
         .preferredColorScheme(.dark)
         .onAppear(perform: open)
         .onDisappear { saveEverything() }
@@ -217,7 +238,7 @@ struct PhotoLabView: View {
             scheduleSave()
         }
         .onChange(of: tab) { old, new in if old == .aperture || new == .aperture { renderPreview() } }
-        .onChange(of: comparing) { _, on in if !on { lastCompare = Date() } }
+        .onChange(of: comparing) { _, on in lastCompare = on ? .distantFuture : Date() }
     }
 
     // MARK: Picture
@@ -261,7 +282,32 @@ struct PhotoLabView: View {
                         .padding(.top, 10)
                 }
             }
+            .contentShape(Rectangle())
+            .simultaneousGesture(swipeDown)
         }
+    }
+
+    /// Pull the picture down to go back to the camera. Global coordinates, because the page moves with the finger.
+    private var swipeDown: some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .global)
+            .updating($pull) { value, state, _ in
+                state = canSwipe(value) ? value.translation.height : 0
+            }
+            .onEnded { value in
+                guard canSwipe(value), value.translation.height > 120 || value.predictedEndTranslation.height > 320 else { return }
+                leavingAt = value.translation.height
+                backToCamera()
+            }
+    }
+
+    /// Downwards only, and never while (or right after) holding the picture to compare.
+    private func canSwipe(_ v: DragGesture.Value) -> Bool {
+        !comparing && Date().timeIntervalSince(lastCompare) > 0.3 && v.translation.height > abs(v.translation.width) * 1.3
+    }
+
+    private func backToCamera() {
+        flushEdits()
+        onDone()
     }
 
     private static func fit(_ s: CGSize, in box: CGSize) -> CGSize {
@@ -285,7 +331,8 @@ struct PhotoLabView: View {
     // MARK: Toolbar
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarLeading) {
+        ToolbarItem(placement: .principal) { BackToCameraButton(action: backToCamera) }
+        ToolbarItem(placement: .topBarLeading) {
             Button {
                 flushEdits()
                 onLibrary()
@@ -297,11 +344,6 @@ struct PhotoLabView: View {
                 .font(.system(size: 14, weight: .semibold))
             }
             .foregroundColor(XPanTheme.orange)
-            Button("Done") {
-                flushEdits()
-                onDone()
-            }
-            .foregroundColor(.white)
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
@@ -796,7 +838,7 @@ enum AuriLabExporter {
         let exif = store.fullExif(for: a)
         let input: CIImage?
         if fromDng, let url = store.dngURL(for: a), let data = try? Data(contentsOf: url) {
-            input = ImagePipeline.shared.developRawDng(data: data, style: a.normalAlgo == .processZero ? .processZero : .rawHdr, iso: Float(exif.iso ?? 100))
+            input = ImagePipeline.shared.developRawDng(data: data, style: .forPhoto(processZero: a.normalAlgo == .processZero, authenticLighting: params.authenticLighting), iso: Float(exif.iso ?? 100))
         } else {
             input = store.loadMasterCI(for: a)
         }

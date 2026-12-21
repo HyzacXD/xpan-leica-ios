@@ -429,11 +429,11 @@ struct GCamCameraView: View {
                     .clipShape(Capsule())
                 }
 
-                // Dedicated Authentic Lighting Toggle (FilmInput + LCT1 + LeicaDaylight + StockShading + Vision Person Mask!)
+                // Authentic Lighting: phone HDR off, natural light and shadow (docs/AUTHENTIC_LIGHTING.md)
                 Button {
                     AudioHapticsEngine.shared.playFilterTick()
                     settings.authenticLighting.toggle()
-                    showToast(settings.authenticLighting ? "Authentic Lighting: ON (DSLR S-Curve)" : "Authentic Lighting: OFF")
+                    showToast(settings.authenticLighting ? "Authentic Lighting: ON (HDR off)" : "Authentic Lighting: OFF")
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: settings.authenticLighting ? "sun.max.fill" : "sun.max")
