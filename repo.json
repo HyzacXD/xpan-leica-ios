@@ -20,12 +20,21 @@
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "2.0.0-beta4",
-      "versionDate": "2026-12-21T10:27:48Z",
-      "versionDescription": "What's New in v2.0.0-beta4 (Build 20)\n\n1. Authentic Lighting, rebuilt\n• Phone HDR off: The LIGHT toggle now turns Apple's HDR off on lenses that allow it, and uses the lightest processing on the others.\n• Natural light and shadow: Bright and dark areas get their separation back, without halos, extra sharpening or colour shifts. The old vignette and tint are gone.\n• Works with every look: It now runs before filters, and the viewfinder and the photo go through the same lighting step.\n• Good to know: Dim photos can show more noise and very bright skies can blow out with the toggle on. Library photos that already had it on will show the new look.\n\n2. Simpler Auri Library\n• Floating Select button: Select moved from the top bar to the bottom right of the grid.\n• Swipe down to shoot: In the editor, swipe the photo down or tap the small arrow at the top to return to the camera. Your edits are saved.\n\nThis is a beta. The new lighting has not been tested on every iPhone.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0-beta4/Auri-iOS-2.0.0-beta4.ipa",
-      "size": 42867285,
+      "version": "2.0.0",
+      "versionDate": "2026-12-21T10:45:36Z",
+      "versionDescription": "What's New in Auri v2.0.0 (Build 21)\n\nEverything from the four v2.0.0 betas, plus an easier HQ picker.\n\n1. Auri Library & Auri Lab\n• Re-Edit Any Shot: Every capture mode keeps an ungraded master inside Auri. Change the look, light, exposure, aperture, crop and frame at any time without touching the original.\n• Album: Favorites, filters, import from Photos, batch export and delete. Select is a floating button at the bottom right.\n• Editor: Hold the photo to compare with the ungraded picture. Swipe it down or tap the arrow at the top to return to the camera.\n• Storage: Settings → Auri Library. The limit is 3 GB by default; the oldest photos that are not favorites are removed first. Copies in Photos are never touched.\n\n2. Virtual Aperture (Photo mode)\n• ƒ-Stop Ruler: Tap the ƒ button beside the flip-camera button and slide the scale.\n• 15 Bokeh Styles & Sunstars: Round, bladed, shaped and vintage lenses, with rays on small lights in dim scenes.\n• Depth: On-device depth model, plus LiDAR on Pro iPhones with the main camera.\n\n3. Authentic Lighting, Rebuilt\n• Phone HDR Off: The LIGHT toggle turns Apple's HDR off on lenses that allow it, and gives light and shadow their natural separation back before any filter runs.\n• Good to Know: With the toggle on, dim photos can show more noise and very bright skies can blow out.\n\n4. Night AI Denoise\n• Cleaner Night Photos: An on-device neural network cleans the merged night stack. Adjust it in Settings → Night AI Denoise.\n\n5. Easier HQ Picker & Sharper Ultra Pixel\n• HQ Picker: HQ, HQ RAW and Ultra Pixel are now in a menu next to the lens buttons, like Long Exposure.\n• True 2x Super-Resolution: Lenses without a 48 MP mode combine 6 frames for a 48 MP result.\n\n6. Faster Ways to Shoot\n• Volume Button Shutter: Volume up or down takes a photo; hold for a burst in Normal and Fast modes (iOS 17.2+).\n• Camera Control, Action Button & Shortcuts: Open Auri directly (iOS 18+). Keep the Lock Screen extension when signing, or Camera Control cannot open the app.\n\n7. Also New\n• Process Zero: Saves a JPEG by default; the DNG is added only when Save RAW (DNG) is on.\n• Looks & Icon: Vivo Film and Vivo Zeiss Portrait filters, and a new app icon.\n\nKnown Limits\n• 48 MP shots re-exported from the Lab are at most 4096 px on the long side, and re-edited photos use AI depth instead of LiDAR.\n• Some camera features have not been confirmed on every iPhone model. If something looks wrong, v1.8.0 is still in Version History.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0/Auri-iOS-2.0.0.ipa",
+      "size": 42862144,
       "versions": [
+        {
+          "version": "2.0.0",
+          "date": "2026-12-21T10:45:36Z",
+          "localizedDescription": "What's New in Auri v2.0.0 (Build 21)\n\nEverything from the four v2.0.0 betas, plus an easier HQ picker.\n\n1. Auri Library & Auri Lab\n• Re-Edit Any Shot: Every capture mode keeps an ungraded master inside Auri. Change the look, light, exposure, aperture, crop and frame at any time without touching the original.\n• Album: Favorites, filters, import from Photos, batch export and delete. Select is a floating button at the bottom right.\n• Editor: Hold the photo to compare with the ungraded picture. Swipe it down or tap the arrow at the top to return to the camera.\n• Storage: Settings → Auri Library. The limit is 3 GB by default; the oldest photos that are not favorites are removed first. Copies in Photos are never touched.\n\n2. Virtual Aperture (Photo mode)\n• ƒ-Stop Ruler: Tap the ƒ button beside the flip-camera button and slide the scale.\n• 15 Bokeh Styles & Sunstars: Round, bladed, shaped and vintage lenses, with rays on small lights in dim scenes.\n• Depth: On-device depth model, plus LiDAR on Pro iPhones with the main camera.\n\n3. Authentic Lighting, Rebuilt\n• Phone HDR Off: The LIGHT toggle turns Apple's HDR off on lenses that allow it, and gives light and shadow their natural separation back before any filter runs.\n• Good to Know: With the toggle on, dim photos can show more noise and very bright skies can blow out.\n\n4. Night AI Denoise\n• Cleaner Night Photos: An on-device neural network cleans the merged night stack. Adjust it in Settings → Night AI Denoise.\n\n5. Easier HQ Picker & Sharper Ultra Pixel\n• HQ Picker: HQ, HQ RAW and Ultra Pixel are now in a menu next to the lens buttons, like Long Exposure.\n• True 2x Super-Resolution: Lenses without a 48 MP mode combine 6 frames for a 48 MP result.\n\n6. Faster Ways to Shoot\n• Volume Button Shutter: Volume up or down takes a photo; hold for a burst in Normal and Fast modes (iOS 17.2+).\n• Camera Control, Action Button & Shortcuts: Open Auri directly (iOS 18+). Keep the Lock Screen extension when signing, or Camera Control cannot open the app.\n\n7. Also New\n• Process Zero: Saves a JPEG by default; the DNG is added only when Save RAW (DNG) is on.\n• Looks & Icon: Vivo Film and Vivo Zeiss Portrait filters, and a new app icon.\n\nKnown Limits\n• 48 MP shots re-exported from the Lab are at most 4096 px on the long side, and re-edited photos use AI depth instead of LiDAR.\n• Some camera features have not been confirmed on every iPhone model. If something looks wrong, v1.8.0 is still in Version History.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0/Auri-iOS-2.0.0.ipa",
+          "size": 42862144,
+          "minOSVersion": "17.0",
+          "buildVersion": "21"
+        },
         {
           "version": "2.0.0-beta4",
           "date": "2026-12-21T10:27:48Z",
@@ -184,6 +193,16 @@
   ],
   "news": [
     {
+      "title": "Auri iOS v2.0.0 (Build 21)",
+      "identifier": "xpan-leica-release-v2.0.0",
+      "caption": "Auri Library & Auri Lab • Virtual Aperture (Photo mode) • Authentic Lighting, Rebuilt • Night AI Denoise • Easier HQ Picker & Sharper Ultra Pixel • Faster Ways to Shoot • Also New • Known Limits",
+      "tintColor": "#E30613",
+      "date": "2026-12-21T10:45:36Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v2.0.0",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "Auri iOS v2.0.0-beta4 (Build 20)",
       "identifier": "xpan-leica-release-v2.0.0-beta4",
       "caption": "Authentic Lighting, rebuilt • Simpler Auri Library",
@@ -191,7 +210,7 @@
       "date": "2026-12-21T10:27:48Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v2.0.0-beta4",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "Auri iOS v2.0.0-beta3 (Build 19)",
@@ -220,16 +239,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-20T14:29:59Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v2.0.0-beta1",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "Auri iOS v1.8.0 (Build 16)",
-      "identifier": "xpan-leica-release-v1.8.0",
-      "caption": "iPhone 17+ Front Square Sensor Rotation Fix • SOTA Metal Multi-Scale Denoiser & Dark-Corner Color Fix • Smooth Off-Main-Thread Iro Night & Instant Early Stop • Auri & Iro Rebrand, Streamlined Intro Cutscene & Tone Palet…",
-      "tintColor": "#E30613",
-      "date": "2026-12-19T15:30:43Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.8.0",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
