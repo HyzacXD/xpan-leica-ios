@@ -20,12 +20,21 @@
       "tintColor": "#E30613",
       "category": "photo-video",
       "beta": false,
-      "version": "2.0.0-beta3",
-      "versionDate": "2026-12-21T10:05:02Z",
-      "versionDescription": "What's New in Auri v2.0.0-beta3 (Build 19)\n\n1. Auri Library & Auri Lab\n• Re-Edit Any Shot: Every capture mode keeps an ungraded master inside Auri. Change the look, light, exposure, aperture, crop and frame at any time without touching the original.\n• Album: Tap the thumbnail to open your latest shot, then Library for all of them. Favorites, filters, import from Photos, batch export and delete.\n• Editor: Hold the photo to compare with the ungraded picture, tap it in the Aperture tab to set focus, reset to as-shot, or save your edit as a reusable recipe.\n• Storage: Settings → Auri Library. The limit is 3 GB by default; the oldest photos that are not favorites are removed first. Copies in Photos are never touched.\n\n2. Sharper 12 MP Ultra Pixel\n• True 2x Super-Resolution: Lenses without a 48 MP mode now combine 6 frames at sub-pixel precision for a 48 MP result. Native 48 MP cameras work as before.\n\n3. Virtual Aperture Fixes\n• Better Depth & Focus: Fixes for LiDAR depth while zoomed, front-camera focus, and 48 MP photos at wide apertures.\n• Cleaner Sunstars: Steadier in the viewfinder, no rays on white text, and correct brightness on every lens.\n\n4. Process Zero & New Filters\n• JPEG by Default: Process Zero only adds a DNG when Save RAW (DNG) is on.\n• 2 New Filters: Vivo Film and Vivo Zeiss Portrait, 253 in total.\n\nBeta Notes\n• Please Test: This build has not been tested on a real iPhone yet, above all Ultra Pixel on 12 MP lenses, the library and zoomed LiDAR depth. For the stable version, use v1.8.0 from Version History.\n• Lab Limits: 48 MP shots re-exported from the Lab are at most 4096 px on the long side, and re-edited photos use AI depth instead of LiDAR.",
-      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0-beta3/Auri-iOS-2.0.0-beta3.ipa",
-      "size": 42848163,
+      "version": "2.0.0-beta4",
+      "versionDate": "2026-12-21T10:27:48Z",
+      "versionDescription": "What's New in v2.0.0-beta4 (Build 20)\n\n1. Authentic Lighting, rebuilt\n• Phone HDR off: The LIGHT toggle now turns Apple's HDR off on lenses that allow it, and uses the lightest processing on the others.\n• Natural light and shadow: Bright and dark areas get their separation back, without halos, extra sharpening or colour shifts. The old vignette and tint are gone.\n• Works with every look: It now runs before filters, and the viewfinder and the photo go through the same lighting step.\n• Good to know: Dim photos can show more noise and very bright skies can blow out with the toggle on. Library photos that already had it on will show the new look.\n\n2. Simpler Auri Library\n• Floating Select button: Select moved from the top bar to the bottom right of the grid.\n• Swipe down to shoot: In the editor, swipe the photo down or tap the small arrow at the top to return to the camera. Your edits are saved.\n\nThis is a beta. The new lighting has not been tested on every iPhone.",
+      "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0-beta4/Auri-iOS-2.0.0-beta4.ipa",
+      "size": 42867285,
       "versions": [
+        {
+          "version": "2.0.0-beta4",
+          "date": "2026-12-21T10:27:48Z",
+          "localizedDescription": "What's New in v2.0.0-beta4 (Build 20)\n\n1. Authentic Lighting, rebuilt\n• Phone HDR off: The LIGHT toggle now turns Apple's HDR off on lenses that allow it, and uses the lightest processing on the others.\n• Natural light and shadow: Bright and dark areas get their separation back, without halos, extra sharpening or colour shifts. The old vignette and tint are gone.\n• Works with every look: It now runs before filters, and the viewfinder and the photo go through the same lighting step.\n• Good to know: Dim photos can show more noise and very bright skies can blow out with the toggle on. Library photos that already had it on will show the new look.\n\n2. Simpler Auri Library\n• Floating Select button: Select moved from the top bar to the bottom right of the grid.\n• Swipe down to shoot: In the editor, swipe the photo down or tap the small arrow at the top to return to the camera. Your edits are saved.\n\nThis is a beta. The new lighting has not been tested on every iPhone.",
+          "downloadURL": "https://github.com/HyzacXD/xpan-leica-ios/releases/download/v2.0.0-beta4/Auri-iOS-2.0.0-beta4.ipa",
+          "size": 42867285,
+          "minOSVersion": "17.0",
+          "buildVersion": "20"
+        },
         {
           "version": "2.0.0-beta3",
           "date": "2026-12-21T10:05:02Z",
@@ -175,6 +184,16 @@
   ],
   "news": [
     {
+      "title": "XPan Leica iOS v2.0.0-beta4 (Build 20)",
+      "identifier": "xpan-leica-release-v2.0.0-beta4",
+      "caption": "Authentic Lighting, rebuilt • Simpler Auri Library",
+      "tintColor": "#E30613",
+      "date": "2026-12-21T10:27:48Z",
+      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v2.0.0-beta4",
+      "appID": "com.xpanleica.camera",
+      "notify": true
+    },
+    {
       "title": "Auri iOS v2.0.0-beta3 (Build 19)",
       "identifier": "xpan-leica-release-v2.0.0-beta3",
       "caption": "Auri Library & Auri Lab • Sharper 12 MP Ultra Pixel • Virtual Aperture Fixes • Process Zero & New Filters • Beta Notes",
@@ -182,7 +201,7 @@
       "date": "2026-12-21T10:05:02Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v2.0.0-beta3",
       "appID": "com.xpanleica.camera",
-      "notify": true
+      "notify": false
     },
     {
       "title": "Auri iOS v2.0.0-beta2 (Build 18)",
@@ -211,16 +230,6 @@
       "tintColor": "#E30613",
       "date": "2026-12-19T15:30:43Z",
       "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.8.0",
-      "appID": "com.xpanleica.camera",
-      "notify": false
-    },
-    {
-      "title": "Auri iOS v1.8.0-beta2 (Build 15)",
-      "identifier": "xpan-leica-release-v1.8.0-beta2",
-      "caption": "SOTA Multi-Scale Metal GPU Denoiser & Corner-Cast Fix • Off-Main-Thread Night Mode & Instant Early Stop • Rebranded to Auri & Iro, Streamlined Intro Cutscene & Tone Palette Reset",
-      "tintColor": "#E30613",
-      "date": "2026-12-19T08:23:04Z",
-      "url": "https://github.com/HyzacXD/xpan-leica-ios/releases/tag/v1.8.0-beta2",
       "appID": "com.xpanleica.camera",
       "notify": false
     }
