@@ -194,9 +194,8 @@ struct GCamCameraView: View {
                         .zIndex(35)
                 }
 
-                // 6. TOAST BANNER (never intercepts touches; clears status strip & sub-mode switcher)
+                // 6. TOAST BANNER (never intercepts touches; clears status strip)
                 if let msg = toastText {
-                    let hasSubModeBar = !camera.isCapturing && (activeMode == .hq || activeMode == .hqRaw || activeMode == .up)
                     VStack {
                         Text(msg)
                             .font(.system(size: 12.5, weight: .semibold))
@@ -206,7 +205,7 @@ struct GCamCameraView: View {
                             .background(Color(white: 0.14).opacity(0.94))
                             .overlay(Capsule().stroke(XPanTheme.orange.opacity(0.5), lineWidth: 1))
                             .clipShape(Capsule())
-                            .padding(.top, topPad + (hasSubModeBar ? 140 : 94))
+                            .padding(.top, topPad + 94)
                         Spacer()
                     }
                     .allowsHitTesting(false)
@@ -669,46 +668,7 @@ struct GCamCameraView: View {
                     .padding(.trailing, 12)
                 }
             }
-
-            // Dedicated Sub-Mode Switcher for HQ / HQ RAW / Ultra Pixel so each is distinct and 1-tap selectable!
-            if (activeMode == .hq || activeMode == .hqRaw || activeMode == .up) && !camera.isCapturing {
-                HStack(spacing: 4) {
-                    hqSubModePill("HQ", detail: "Multi-Frame", mode: .hq)
-                    hqSubModePill("HQ RAW", detail: camera.rawAvailableOnActiveLens ? "16-bit DNG" : "No RAW", mode: .hqRaw)
-                    hqSubModePill("ULTRA PIXEL", detail: camera.activeMaxPhotoMP >= 40 ? "\(camera.activeMaxPhotoMP)MP" : "2× SR", mode: .up)
-                }
-                .padding(3)
-                .background(Color.black.opacity(0.70))
-                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1).allowsHitTesting(false))
-                .clipShape(Capsule())
-                .contentShape(Capsule())
-            }
         }
-    }
-
-    private func hqSubModePill(_ title: String, detail: String, mode: CaptureMode) -> some View {
-        let sel = (activeMode == mode)
-        return Button {
-            AudioHapticsEngine.shared.playFilterTick()
-            activeMode = mode
-        } label: {
-            HStack(spacing: 4) {
-                Text(title)
-                    .font(.system(size: 10.5, weight: .black))
-                Text(detail)
-                    .font(.system(size: 9, weight: .semibold))
-                    .opacity(sel ? 0.85 : 0.55)
-            }
-            .fixedSize(horizontal: true, vertical: true)
-            .foregroundColor(sel ? .black : .white.opacity(0.85))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6.5)
-            .background(sel ? XPanTheme.orange : Color.white.opacity(0.001))
-            .clipShape(Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(SubModePillButtonStyle())
-        .contentShape(Capsule())
     }
 
     // MARK: - 3. Viewfinder Stage (3:4 Portrait or 65:24 XPAN Strip + Overlays)
@@ -822,7 +782,7 @@ struct GCamCameraView: View {
                     FilmDevelopOverlay(image: fr, phase: camera.developPhase)
                 }
 
-                if camera.isCapturing && (activeMode == .hq || activeMode == .hqRaw || activeMode == .up) {
+                if camera.isCapturing && isHqMode {
                     HqCaptureOverlay(
                         isXPan: settings.body.isXPan,
                         captured: camera.hqFramesCaptured,
@@ -947,8 +907,7 @@ struct GCamCameraView: View {
 
     private func bottomDock(w: CGFloat, botPad: CGFloat) -> some View {
         VStack(spacing: 0) {
-            // A. iPhone-Style Lens Bar + Floating Curved Semicircle Arc Zoom Wheel (plus Long Exp submenu beside flip camera!)
-            let showLongExpMenu = (activeMode == .longExp)
+            // A. iPhone-Style Lens Bar + Floating Curved Semicircle Arc Zoom Wheel (plus HQ / Long Exp submenu beside flip camera!)
             HStack(alignment: .bottom, spacing: 8) {
                 IPhoneZoomControlBar(
                     stops: camera.lensStops,
@@ -961,7 +920,7 @@ struct GCamCameraView: View {
                     isFrontCamera: camera.isFrontCamera,
                     hasMacro: camera.hasUltraWideMacro,
                     macroEnabled: camera.macroModeEnabled,
-                    compactLayout: showLongExpMenu || isPhotoMode,
+                    compactLayout: isHqMode || activeMode == .longExp || isPhotoMode,
                     expanded: $zoomDialExpanded,
                     onSelectStop: { idx in
                         AudioHapticsEngine.shared.playFilterTick()
@@ -992,8 +951,8 @@ struct GCamCameraView: View {
                     }
                 )
 
-                if showLongExpMenu {
-                    longExpModeMenuButton
+                if isHqMode || activeMode == .longExp {
+                    Group { if isHqMode { hqModeMenuButton } else { longExpModeMenuButton } }
                         .opacity(zoomDialExpanded ? 0.01 : (camera.isCapturing ? 0.45 : 1.0))
                         .disabled(zoomDialExpanded || camera.isCapturing)
                         .allowsHitTesting(!zoomDialExpanded && !camera.isCapturing)
@@ -1132,8 +1091,8 @@ struct GCamCameraView: View {
                     let targetPhotoBody = settings.body.isXPan ? settings.lastPhotoBody : settings.body
                     selectGCamTab(body: targetPhotoBody, mode: .normal)
                 }
-                modeTabButton("HQ", active: activeMode == .hq || activeMode == .hqRaw || activeMode == .up, compact: compactTabs) {
-                    if activeMode == .hq || activeMode == .hqRaw || activeMode == .up {
+                modeTabButton("HQ", active: isHqMode, compact: compactTabs) {
+                    if isHqMode {
                         // Return to normal on second tap
                         selectGCamTab(body: settings.body, mode: activeMode)
                     } else {
@@ -1159,6 +1118,10 @@ struct GCamCameraView: View {
             .frame(height: 44)
             .padding(.bottom, botPad + 4)
         }
+    }
+
+    private var isHqMode: Bool {
+        activeMode == .hq || activeMode == .hqRaw || activeMode == .up
     }
 
     private var isStandardMode: Bool {
@@ -1198,31 +1161,59 @@ struct GCamCameraView: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: settings.longExpMode.iconName)
-                    .font(.system(size: 11, weight: .bold))
-                Text(settings.longExpMode.label)
-                    .font(.system(size: 11, weight: .black))
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .opacity(0.85)
-            }
-            .foregroundColor(.white)
-            .padding(.horizontal, 11)
-            .frame(height: 42)
-            .background(
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [XPanTheme.orange, Color(red: 0.89, green: 0.36, blue: 0.05)],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                    )
-            )
-            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1).allowsHitTesting(false))
-            .contentShape(Capsule())
+            dockMenuLabel(settings.longExpMode.label, icon: settings.longExpMode.iconName)
         }
+    }
+
+    /// HQ, HQ RAW and Ultra Pixel, in the same place as the Long Exposure menu.
+    private var hqModeMenuButton: some View {
+        let items: [(mode: CaptureMode, label: String, title: String, icon: String)] = [
+            (.hq, "HQ", "HQ · Multi-Frame", "square.stack.3d.up"),
+            (.hqRaw, "HQ RAW", "HQ RAW · \(camera.rawAvailableOnActiveLens ? "16-bit DNG" : "No RAW on this lens")", "r.square"),
+            (.up, "ULTRA", "Ultra Pixel · \(camera.activeMaxPhotoMP >= 40 ? "\(camera.activeMaxPhotoMP) MP" : "2× Super-Res")", "plus.magnifyingglass")
+        ]
+        let current = items.first { $0.mode == activeMode } ?? items[0]
+        return Menu {
+            ForEach(items, id: \.mode) { item in
+                Button {
+                    AudioHapticsEngine.shared.playFilterTick()
+                    activeMode = item.mode
+                } label: {
+                    Label(item.title, systemImage: item.mode == activeMode ? "checkmark" : item.icon)
+                }
+            }
+        } label: {
+            dockMenuLabel(current.label, icon: current.icon)
+        }
+        .accessibilityLabel("HQ mode")
+        .accessibilityValue(current.title)
+    }
+
+    private func dockMenuLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .bold))
+            Text(title)
+                .font(.system(size: 11, weight: .black))
+                .lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 8.5, weight: .bold))
+                .opacity(0.85)
+        }
+        .foregroundColor(.white)
+        .padding(.horizontal, 11)
+        .frame(height: 42)
+        .background(
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [XPanTheme.orange, Color(red: 0.89, green: 0.36, blue: 0.05)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+        )
+        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1).allowsHitTesting(false))
+        .contentShape(Capsule())
     }
 
     private var shutterStopsCapture: Bool {

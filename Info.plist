@@ -5,9 +5,9 @@
     <key>CFBundleDisplayName</key>
     <string>Auri</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0.0-beta4</string>
+    <string>2.0.0</string>
     <key>CFBundleVersion</key>
-    <string>20</string>
+    <string>21</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UIStatusBarStyle</key>

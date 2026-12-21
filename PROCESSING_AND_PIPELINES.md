@@ -56,7 +56,7 @@ When `Normal` uses `RAW 1× HDR+` or `Process Zero` (or `HQ RAW` / `Night` captu
 
 ### 2.2 Multi-Frame Computational Modes (`HQ` Tab)
 
-Tapping **HQ** in the bottom bar opens the top switcher for **HQ**, **HQ RAW**, and **ULTRA PIXEL**. All three fire a tight AE/AF/AWB-locked pipelined burst (`captureRapidBurstData`), where each next frame triggers immediately on `didCapturePhotoFor` (exposure completion) rather than waiting for encoding.
+Tapping **HQ** in the bottom bar shows a menu next to the lens buttons for **HQ**, **HQ RAW**, and **ULTRA PIXEL**. All three fire a tight AE/AF/AWB-locked pipelined burst (`captureRapidBurstData`), where each next frame triggers immediately on `didCapturePhotoFor` (exposure completion) rather than waiting for encoding.
 
 | Sub-Mode | Frame Count | Capture Format & Priority | Resolution / Scale | Queue Mode | Merge Engine |
 | :--- | :---: | :--- | :--- | :--- | :--- |
